@@ -5,6 +5,9 @@ Formato: Keep a Changelog, em pt-BR. Datas ISO. Decisões em ARCHITECTURE §10; 
 ## [Não lançado]
 
 ### 2026-12-12
+**Corrigido**
+- `build_exe.bat` não grava mais no repositório: venv, caches, `work`, `.spec` e o exe vão para `%LOCALAPPDATA%\haylou-windows\build` (D-12). Venv de build quebrado é recriado. Rodar o programa e os testes não cria `__pycache__`. Workflow atualizado para o novo caminho do exe.
+
 **Adicionado**
 - Modo `.exe`: `build_exe.bat`, workflow `build-exe`, comando `--selftest`, assistente de primeiras 4 perguntas, instalação copiando o próprio exe, tarefa de logon e desinstalação com o exe (D-08; X-01; P-10, P-11, P-12).
 - Base de contexto: `CLAUDE.md`, `docs/RULES.md`, `ARCHITECTURE.md`, `BUILD.md`, `STATE.md`, `CHANGELOG.md`, `SCIENCE.md`, `SCIENCE-AUDIT.md`.

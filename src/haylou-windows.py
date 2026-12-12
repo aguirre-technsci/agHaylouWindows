@@ -79,6 +79,7 @@ import os
 import sys
 import traceback
 
+sys.dont_write_bytecode = True  # antes dos imports locais: sem __pycache__ no repositório
 import haylou_boot as boot
 from haylou_config import config_path, load_config, log, save_config, single_instance
 from haylou_protocol import (ATTRS, CFG_ANC_LEVEL, CFG_FIND, CFG_GESTURE, CFG_NAME, CFG_SLEEP,

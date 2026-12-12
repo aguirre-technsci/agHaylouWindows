@@ -383,7 +383,7 @@ def uninstall() -> bool:
     print("Vou remover:")
     print(f"  - a tarefa \"{TASK_NAME}\" (e encerrar o watch em segundo plano)")
     print(f"  - o atalho \"{SHORTCUT_NAME[:-4]}\" da Área de Trabalho")
-    print(f"  - a pasta {app} (venv, config.json, logs e as cópias dos arquivos)")
+    print(f"  - a pasta {app} (venv, build, config.json, logs e as cópias dos arquivos)")
     print("A pasta do repositório não é tocada.")
     if not _ask("Continuar?", default=False):
         print("Cancelado.")

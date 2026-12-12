@@ -54,7 +54,7 @@ O modo jogo (ligar, desligar, consultar) foi provado no fone real (V-01, V-02); 
 - [ ] Logoff e logon: tarefa inicia o `watch` (P-07)
 - [ ] `--uninstall` completo, incluindo a pasta sumir (P-08)
 - [ ] Atualização de instalação antiga (P-09)
-- [ ] `build_exe.bat` e `--selftest` (P-10)
+- [ ] `build_exe.bat` e `--selftest` (P-10); 1ª tentativa falhou no `pip` do `.build-venv` dentro do OneDrive, corrigido em D-12, falta rodar de novo
 - [ ] Assistente do `.exe` nas 4 perguntas (P-11)
 - [ ] `HaylouN55.exe --uninstall` e tarefa apontando para o exe instalado (P-12)
 - [ ] `scan`, `bateria`, `gesto`, `nivel` no fone, só leitura (P-21)

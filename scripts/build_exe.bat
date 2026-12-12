@@ -1,6 +1,7 @@
 @echo off
-rem Gera dist\HaylouN55.exe (um arquivo so, com Python e winrt dentro). Rode no Windows: scripts\build_exe.bat (de qualquer pasta)
-rem Usa um Python 3.9 a 3.13 (o 3.14 nao tem os pacotes winrt-*) e um venv proprio em .build-venv.
+rem Gera HaylouN55.exe (um arquivo so, com Python e winrt dentro). Rode no Windows: scripts\build_exe.bat (de qualquer pasta)
+rem Usa um Python 3.9 a 3.13 (o 3.14 nao tem os pacotes winrt-*) e um venv proprio.
+rem Nada e gravado no repositorio: venv, caches, temporarios e o exe ficam em %LOCALAPPDATA%\haylou-windows\build
 setlocal
 cd /d "%~dp0.."
 
@@ -16,14 +17,29 @@ if not defined PYV (
 )
 echo Usando Python %PYV%
 
-if not exist .build-venv\Scripts\python.exe (
-  py -%PYV% -m venv .build-venv || exit /b 1
+if not defined LOCALAPPDATA (
+  echo A variavel LOCALAPPDATA nao existe neste console.
+  exit /b 1
 )
-set VPY=.build-venv\Scripts\python.exe
-%VPY% -m pip install --disable-pip-version-check -q -r src\requirements.txt pyinstaller==6.11.1 || exit /b 1
+set "SRC=%CD%\src"
+set "BUILD=%LOCALAPPDATA%\haylou-windows\build"
+set "VPY=%BUILD%\venv\Scripts\python.exe"
+set "EXE=%BUILD%\dist\HaylouN55.exe"
+set "PIP_CACHE_DIR=%BUILD%\pip-cache"
+set "PYINSTALLER_CONFIG_DIR=%BUILD%\pyinstaller"
+set "PYTHONDONTWRITEBYTECODE=1"
 
-%VPY% -m PyInstaller --noconfirm --clean --onefile --console --name HaylouN55 ^
-  --distpath dist --workpath .build-work --specpath .build-work --paths src ^
+rem Venv ausente ou quebrado (ex.: pip sem arquivos) e apagado e criado de novo.
+"%VPY%" -m pip --version >nul 2>&1 && goto :venv_ok
+if exist "%BUILD%\venv" rmdir /s /q "%BUILD%\venv"
+echo Criando o venv de build...
+py -%PYV% -m venv "%BUILD%\venv" || exit /b 1
+:venv_ok
+
+"%VPY%" -m pip install --disable-pip-version-check -q -r "%SRC%\requirements.txt" pyinstaller==6.11.1 || exit /b 1
+
+"%VPY%" -m PyInstaller --noconfirm --clean --onefile --console --name HaylouN55 ^
+  --distpath "%BUILD%\dist" --workpath "%BUILD%\work" --specpath "%BUILD%\work" --paths "%SRC%" ^
   --hidden-import menu_ascii --hidden-import haylou_boot --hidden-import haylou_config ^
   --hidden-import haylou_protocol --hidden-import haylou_session ^
   --hidden-import winrt.system ^
@@ -32,11 +48,11 @@ set VPY=.build-venv\Scripts\python.exe
   --hidden-import winrt.windows.devices.bluetooth --hidden-import winrt.windows.devices.bluetooth.rfcomm ^
   --hidden-import winrt.windows.networking --hidden-import winrt.windows.networking.sockets ^
   --hidden-import winrt.windows.storage.streams ^
-  src\haylou-windows.py || exit /b 1
+  "%SRC%\haylou-windows.py" || exit /b 1
 
 echo.
 echo Conferindo se o winrt veio dentro do exe...
-dist\HaylouN55.exe --selftest || (echo FALHOU: o exe nao encontrou o winrt. & exit /b 1)
+"%EXE%" --selftest || (echo FALHOU: o exe nao encontrou o winrt. & exit /b 1)
 echo.
-echo Pronto: %CD%\dist\HaylouN55.exe
+echo Pronto: "%EXE%"
 endlocal

@@ -14,7 +14,9 @@ jobs:
       - run: python tests/test_haylou.py
       - run: scripts\build_exe.bat
         shell: cmd
+      - run: echo EXE=%LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe>>%GITHUB_ENV%
+        shell: cmd
       - uses: actions/upload-artifact@v4
         with:
           name: HaylouN55
-          path: dist/HaylouN55.exe
+          path: ${{ env.EXE }}

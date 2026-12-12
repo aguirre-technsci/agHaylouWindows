@@ -1,5 +1,6 @@
 """Testes offline (sem Windows, sem fone). Rodar: py tests\test_haylou.py"""
 import warnings; warnings.simplefilter("ignore", ResourceWarning)
+import sys; sys.dont_write_bytecode = True
 import base64, importlib, importlib.util, io, json, os, re, sys, tempfile, unittest
 from unittest import mock
 
@@ -405,6 +406,27 @@ class ModoExe(Base):
         wr(self.exe, b"MZ-versao-nova")
         self.run_setup(["s"])
         self.assertEqual(rd(os.path.join(self.app, self.boot.EXE_NAME)), b"MZ-versao-nova")
+
+
+class TestNadaNoRepositorio(unittest.TestCase):
+    """Build e execução não podem gravar nada no repositório (ele pode estar no OneDrive)."""
+    REPO = os.path.dirname(ROOT)
+
+    def test_build_grava_tudo_no_localappdata(self):
+        bat = rd(os.path.join(self.REPO, "scripts", "build_exe.bat"), "r")
+        for antigo in (".build-venv", ".build-work", "--distpath dist"):
+            self.assertNotIn(antigo, bat)
+        self.assertIn(r'set "BUILD=%LOCALAPPDATA%\haylou-windows\build"', bat)
+        for var in ("PIP_CACHE_DIR", "PYINSTALLER_CONFIG_DIR"):
+            self.assertIn(f'set "{var}=%BUILD%', bat)
+        self.assertIn("PYTHONDONTWRITEBYTECODE=1", bat)
+        self.assertIn("-m pip --version", bat)  # venv quebrado é detectado e recriado
+
+    def test_rodar_nao_cria_pycache(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "dont_write_bytecode", False), \
+                mock.patch.object(sys, "pycache_prefix", tmp):  # o que escapar vai para tmp
+            fresh(tmp)
+            self.assertTrue(sys.dont_write_bytecode)
 
 
 if __name__ == "__main__":

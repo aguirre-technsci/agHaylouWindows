@@ -39,10 +39,12 @@ Auto-ligar do console: `config auto on`, `config delay <seg>`. Menu: `config men
 ## 4. Gerar o `.exe`
 
 ```powershell
-.\scripts\build_exe.bat       # gera dist\HaylouN55.exe e roda --selftest
+.\scripts\build_exe.bat       # gera o exe e roda --selftest
 ```
 
-- Usa um Python 3.9 a 3.13 em `.build-venv`, instala `requirements.txt` e PyInstaller 6.11.1, e roda `HaylouN55.exe --selftest` (importa os módulos `winrt` de dentro do exe).
+- Saída: `%LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe`. Venv, caches, `work` e `.spec` também ficam em `build\`; nada é gravado no repositório (D-12).
+- Um venv de build quebrado (`pip --version` falha) é apagado e recriado.
+- Usa um Python 3.9 a 3.13 num venv próprio, instala `requirements.txt` e PyInstaller 6.11.1, e roda `HaylouN55.exe --selftest` (importa os módulos `winrt` de dentro do exe).
 - Sem Python local: workflow `build-exe` (GitHub Actions, `workflow_dispatch`) gera o artefato.
 - Não executado ainda (P-10). Se o `--selftest` falhar, o exe não achou o `winrt`.
 - O exe, ao abrir pela primeira vez, roda o assistente: instalar, atalho, modo jogo automático, tela inicial (D-08).

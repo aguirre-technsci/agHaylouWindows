@@ -50,7 +50,7 @@ Fluxo de uma execução: `main()` → (`--selftest` e `--uninstall` saem antes d
 
 ## 5. Dados e estado
 
-- **Pasta instalada:** `%LOCALAPPDATA%\haylou-windows` (`APP_DIR`): cópias dos arquivos (ou `HaylouN55.exe`), `venv/` (só na versão Python), `config.json`, `watch.log` (+ `.old`), `watch.lock`, `watch.vbs`.
+- **Pasta instalada:** `%LOCALAPPDATA%\haylou-windows` (`APP_DIR`): cópias dos arquivos (ou `HaylouN55.exe`), `venv/` (só na versão Python), `config.json`, `watch.log` (+ `.old`), `watch.lock`, `watch.vbs`, `build/` (só em quem gera o `.exe`: `venv/`, `work/`, `dist/`, `pip-cache/`, `pyinstaller/`).
 - **`config.json`:** `auto_on` (bool, padrão `false`), `auto_on_delay` (0 a 60 s, padrão 3.0), `menu` (bool, padrão `false`), `setup` (`""`, `"done"`, `"declined"`). Valor ausente ou inválido cai no padrão. Gravação atômica.
 - **Tarefa do Agendador:** `Haylou N55 Modo Jogo`, no logon, só para o usuário; `wscript.exe //B watch.vbs` → processo do programa com janela oculta (D-05).
 - **Atalho:** `Haylou N55.lnk` na Área de Trabalho.
@@ -95,6 +95,7 @@ Estratégia em RULES §5 e BUILD §8: `test_haylou.py` offline, com dublês; che
 | D-09 | `haylou_boot.py` e `haylou_config.py` só com biblioteca padrão | rodam antes do `winrt` existir | código |
 | D-10 | Firmware e reset de fábrica não portados | risco | relato do autor |
 | D-11 | Layout `src/` (programa), `tests/`, `scripts/`, `docs/`; a raiz só tem README, LICENSE, CLAUDE.md, `.gitignore`. `_is_repo` procura o `.git` em `src/` e na pasta acima | raiz enxuta; o instalador continua copiando só `APP_FILES` | esta sessão (2026-12-12) |
+| D-12 | Build e execução não gravam no repositório: tudo do build em `%LOCALAPPDATA%\haylou-windows\build`; sem `__pycache__` | o repositório fica no OneDrive; um `.build-venv` lá dentro ficou com o `pip` incompleto (causa não provada) | esta sessão (2026-12-12) |
 
 ## 11. Fora de escopo
 

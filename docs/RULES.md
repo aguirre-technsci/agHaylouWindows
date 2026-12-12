@@ -29,17 +29,18 @@ Para tirar um item desta lista: registrar a decisão em ARCHITECTURE §10 e no C
 
 - **Python:** 3.9 a 3.13. O 3.14 fica de fora do bootstrap e do build até a P-22 ser resolvida.
 - **Idioma:** nomes de código em inglês ou português curto, como já está; textos para o usuário em pt-BR.
-- **Fronteiras:** `haylou_protocol.py` só tem funções puras; `haylou_session.py` é o único que fala com o fone; `haylou_boot.py` e `haylou_config.py` usam só a biblioteca padrão (rodam antes de o `winrt` existir); o menu lê nomes da entrada por `sys.modules[__name__]` (ver ARCHITECTURE §3).
+- **Fronteiras:** `haylou_protocol.py` só tem funções puras; `haylou_session.py` é o único que fala com o fone; `haylou_boot.py` e `haylou_config.py` usam só a biblioteca padrão (rodam antes de o `winrt` existir); o menu usa o módulo `haylou_commands` direto (ver ARCHITECTURE §3).
 - **Imports do `winrt` ficam dentro das funções**, para os módulos importarem sem o pacote.
-- **Arquivo novo importado pelo programa:** acrescentar em `APP_FILES` (`haylou_boot.py`). O teste `test_app_files_acompanha_os_arquivos_do_repo` falha se esquecer. No `.exe`, acrescentar também o `--hidden-import` em `scripts/build_exe.bat`. O programa fica em `src/`; testes em `tests/`.
-- **Dependências:** sem versão nova sem justificativa no CHANGELOG (inclui PyInstaller e pip). Pacotes `winrt-*` devem ser fixados (A-02).
+- **Arquivo novo importado pelo programa:** acrescentar o `--hidden-import` em `scripts/build_exe.bat`. O teste `test_build_importa_todos_os_modulos_do_programa` falha se esquecer. O programa fica em `src/`; testes em `tests/`.
+- **Dependências:** sem versão nova sem justificativa no CHANGELOG (inclui PyInstaller e pip). Pacotes `winrt-*` ficam fixados (D-18).
 - **Dados que saem da máquina:** nenhum.
 - **Divergência** entre o que o autor relatou e a evidência vai para SCIENCE-AUDIT §2.
 
 ## 4. Segurança e limites
 
 - Comandos que alteram o fone (`gamemode`, `anc`, `ldac`, `dual`, `nome`, `achar`...) mudam estado real; os de baixo risco de reinício estão marcados na ajuda. Reenviar "ligar" sem saber o estado pode reiniciar o fone (P-18).
-- Apagar pasta só depois de checar o nome (`haylou-windows`) e de perguntar `[s/N]`; nunca tocar na pasta do repositório.
+- Apagar pasta só depois de checar o nome (`haylou-windows`) e de perguntar; nunca tocar na pasta do repositório. `--uninstall` pergunta `[s/N]`; `--reinstall` pergunta `[S/n]` porque guarda o `config.json` e mantém `build\` (D-13).
+- Publicar é do autor: o workflow só cria Release em rascunho (D-19).
 - `--reset-venv` só deve apagar uma pasta que seja mesmo um venv (P-16, ainda não aplicado).
 - Sem senhas, tokens ou variáveis de ambiente no repositório.
 - Uso por interoperabilidade com um fone do próprio autor; sem vínculo com a Haylou. Licença: MIT (`LICENSE`).

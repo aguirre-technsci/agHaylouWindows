@@ -55,6 +55,10 @@ async def read_config(sess, cfg_id: int):
 
 
 # ---------------------------------------------------------------- winrt
+class NotConnected(RuntimeError):
+    """O Windows diz que o fone está pareado mas fora da conexão: tentar de novo logo não adianta."""
+
+
 def call_any(obj, names, *args):
     """Chama o primeiro método de `names` que aceitar os argumentos (a projeção winrt
     às vezes nomeia sobrecargas de forma diferente)."""
@@ -128,7 +132,22 @@ class Session:
         self.writer = None
         self.buf = b""
         self.seq = 0
+        self.stale = []  # SNs de pedidos que deram timeout: resposta tardia deles é descartada
         self.lock = asyncio.Lock()  # um comando por vez (o auto-ligar roda junto com o console)
+        self.step = lambda text: None  # o menu troca isto para mostrar em que etapa da conexão está
+
+    def _require_connected(self):
+        """Falha na hora se o Windows diz que o fone está desconectado: tentar abrir o canal com ele fora
+        da conexão leva dezenas de segundos para falhar. Se a propriedade não existir ou der erro, segue."""
+        try:
+            from winrt.windows.devices.bluetooth import BluetoothConnectionStatus
+            fora = self.dev.connection_status == BluetoothConnectionStatus.DISCONNECTED
+        except Exception:  # noqa: BLE001
+            return
+        if fora:
+            self.dev = None  # na próxima tentativa procura o dispositivo de novo
+            raise NotConnected("O fone está pareado, mas desconectado do Windows. Tire-o da case ou ligue-o "
+                               "e confira em Configurações > Bluetooth.")
 
     async def ensure(self):
         if self.sock is not None:
@@ -136,8 +155,12 @@ class Session:
         from winrt.windows.storage.streams import DataReader, DataWriter, InputStreamOptions
 
         if self.dev is None:
+            self.step("Procurando o fone pareado...")
             self.dev = await find_device()
+        self._require_connected()
+        self.step("Abrindo o canal Bluetooth...")
         self.sock = await open_socket(self.dev)
+        self.step("Conectado. Lendo o estado do fone...")
         self.writer = DataWriter(self.sock.output_stream)
         self.reader = DataReader(self.sock.input_stream)
         self.reader.input_stream_options = InputStreamOptions.PARTIAL
@@ -151,6 +174,7 @@ class Session:
                 pass
         self.sock = self.reader = self.writer = None
         self.buf = b""
+        self.stale = []  # conexão nova: nada atrasado pode chegar nela
 
     def next_seq(self) -> int:
         self.seq = (self.seq + 1) & 0xFF
@@ -176,18 +200,26 @@ class Session:
     async def _request(self, op: int, payload: bytes, timeout: float):
         """Envia e espera a resposta com o mesmo opcode. Devolve Frame ou None."""
         await self.ensure()
-        pkt = build_frame(op, payload, self.next_seq())
+        seq = self.next_seq()
+        pkt = build_frame(op, payload, seq)
         try:
             await self._write(pkt)
             deadline = time.monotonic() + timeout
             while True:
                 left = deadline - time.monotonic()
                 if left <= 0:
+                    self.stale = (self.stale + [seq])[-16:]
                     return None
                 self.buf += await self._read_chunk(left)
                 frames, self.buf = parse_frames(self.buf)
                 for f in frames:
                     if f.op == op:
+                        echo = f.payload[:1]
+                        # Resposta do fone = [código, SN ecoado, ...]. Só descarto quando o eco é de um pedido
+                        # que já deu timeout (P-15): o que não ecoa SN continua aceito como antes.
+                        if echo and echo[0] != seq and echo[0] in self.stale:
+                            print(f"  (resposta atrasada descartada: SN {echo[0]:02X})")
+                            continue
                         return f
                     print(f"  (mensagem do fone: op={f.op:02X} payload={hexs(f.payload)})")
         except Exception as e:  # noqa: BLE001

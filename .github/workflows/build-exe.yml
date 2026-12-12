@@ -1,8 +1,12 @@
 name: build-exe
+# Manual (Run workflow): gera o .exe como artefato.
+# Tag v*: gera o .exe e cria uma Release em RASCUNHO com ele anexado; voce revisa e publica no GitHub.
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+permissions:
+  contents: write   # só a Release precisa; o job nunca publica sozinho (draft)
 jobs:
   exe:
     runs-on: windows-latest
@@ -11,12 +15,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python tests/test_haylou.py
-      - run: scripts\build_exe.bat
+      - name: Testes offline
+        run: python tests/test_haylou.py
+      - name: A tag tem de ser igual a VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: python
+        run: |
+          import os, sys
+          sys.path.insert(0, "src")
+          from haylou_config import VERSION
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != "v" + VERSION:
+              sys.exit(f"Tag {tag} difere de VERSION {VERSION} em src/haylou_config.py. Ajuste um dos dois.")
+      - name: Gerar o exe (sem instalar)
+        run: scripts\build_exe.bat noinstall
         shell: cmd
-      - run: echo EXE=%LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe>>%GITHUB_ENV%
-        shell: cmd
+      - name: Localizar o exe
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA "haylou-windows\build\dist\HaylouN55.exe"
+          if (-not (Test-Path $exe)) { throw "exe não encontrado: $exe" }
+          "EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
           name: HaylouN55
           path: ${{ env.EXE }}
+      - name: Release em rascunho
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$env:GITHUB_REF_NAME" "$env:EXE" --draft --generate-notes --title "$env:GITHUB_REF_NAME"

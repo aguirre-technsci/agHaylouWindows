@@ -15,8 +15,8 @@ Controla o Haylou Flowbuds N55 (modelo interno T021) pelo PC com Windows 11, sem
 ## Comandos
 - Testes offline: `py tests\test_haylou.py` (dublês; não provam nada no fone nem no Agendador, P-06, P-07)
 - Rodar: `py .\src\haylou-windows.py` (console), `... menu`, `... status`, `... watch`
-- Gerar o .exe: `.\scripts\build_exe.bat` (precisa de Python 3.9 a 3.13; funciona (V-11))
-- `test_install.py` é obsoleto (A-01): não use como prova.
+- Gerar o .exe: `.\scripts\build_exe.bat` (precisa de Python 3.9 a 3.13; funciona (V-11); `noinstall` só gera, sem reinstalar)
+- Release: tag `v` + `VERSION` cria um rascunho no GitHub (BUILD §4, D-19; nunca executado, P-33).
 
 ## Ao terminar qualquer tarefa
 Siga a tabela de docs/RULES.md §6. Registre IDs; nunca invente número.

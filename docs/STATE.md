@@ -4,52 +4,65 @@ Atualizar a cada entrega (sobrescreve, não acumula). Última atualização: 202
 
 ## Resumo
 
-Auditoria (2026-12-12): 5 bugs corrigidos, 68 testes passam, relatório em `docs/AUDITORIA.md`. Entrega 2 (2026-12-12): menu redesenhado por posição absoluta (D-14, P-26) e `--reinstall` no fim do build (D-13, P-25); 61 testes passam offline, nenhum dos dois foi executado no Windows. O modo jogo (ligar, desligar, consultar) foi provado no fone real (V-01, V-02); o modo não persiste (V-03). Todo o resto (console completo, `watch`, auto-ligar, menu ASCII, instalação, tarefa de logon, desinstalação, opções do app e o modo `.exe`) existe como código e foi testado só com dublês. A suíte válida passa no Windows do usuário (V-05). Nada do Agendador, do `wscript`, do atalho real, do uso do `.exe` gerado (o build funciona, V-11) ou das opções além do modo jogo foi executado de verdade.
+Versão 1.2.0 (A-08), união de duas linhas do projeto (D-17): a base é a que separou os comandos em `haylou_commands.py` e decidiu que só o `.exe` se instala (D-15, D-16); entraram as proteções da outra (pin do `winrt`, `STOP_WATCH_PS` preciso, reinstalação que copia antes de apagar, limite de 20 s no menu, teclas descartadas, BOM no `config.json`, `noinstall`, Release em rascunho). 83 testes passam no Linux, Python 3.13 (V-18); o menu ganhou tela de carregamento e avisa quando não há elo com o fone (D-20, P-35); tudo offline, com dublês. **Nada novo rodou no Windows, no fone ou no GitHub.** O modo jogo (ligar, desligar, consultar) foi provado no fone real (V-01, V-02); o modo não persiste (V-03). O build local gera o `.exe` e o `--selftest` passa (V-11); o assistente do `.exe` passou (V-12). Todo o resto (console completo, `watch`, auto-ligar, menu, tarefa de logon, desinstalação, reinstalação, Release) é código testado só com dublês.
 
 ## Subsistemas
 
 | # | Subsistema | Módulo | Status | Observação |
 | --- | --- | --- | --- | --- |
 | 1 | Protocolo e modo jogo | `haylou_protocol.py`, `haylou_session.py` | ✅ | V-01, V-02; `gamemode off` no console: P-01 |
-| 2 | Console e comandos | `haylou-windows.py` | 🟨 | só modo jogo provado; demais comandos P-21 |
-| 3 | `watch` (religar a cada conexão) | `haylou-windows.py` | 🟨 | P-02 |
+| 2 | Console e comandos | `haylou-windows.py`, `haylou_commands.py` | 🟨 | só modo jogo provado; demais comandos P-21 |
+| 3 | `watch` (religar a cada conexão) | `haylou-windows.py` | 🟨 | P-02, P-29 |
 | 4 | Auto-ligar do console | `haylou-windows.py` | 🟨 | P-03 |
-| 5 | Menu ASCII | `menu_ascii.py` | 🟨 | P-04, P-26 |
-| 6 | Bootstrap (venv) | `haylou_boot.py` | ✅ | V-04; versão do `winrt`: P-13 |
-| 7 | Instalação e atalho | `haylou_boot.py` | 🟨 | P-05, P-09 |
-| 8 | Tarefa de logon (VBS) | `haylou_boot.py` | 🟨 | P-06, P-07 |
+| 5 | Menu ASCII | `menu_ascii.py` | 🟨 | P-04, P-17, P-26, P-30, P-35; fuzz offline V-20 |
+| 6 | Bootstrap (venv) | `haylou_boot.py` | ✅ | V-04; pin em 3.2.1 (D-18, V-19); P-13 em parte |
+| 7 | Atalho (do `.exe`) | `haylou_boot.py` | 🟨 | P-05, P-09 |
+| 8 | Tarefa de logon (VBS) | `haylou_boot.py` | 🟨 | P-06, P-07, P-32 |
 | 9 | Desinstalação | `haylou_boot.py` | 🟨 | P-08 |
-| 10 | Modo `.exe`, assistente e reinstalação | `haylou_boot.py`, `scripts/build_exe.bat` | ⬜ | build: V-11; assistente: V-12; P-12; V-13 a reexecutar; `--reinstall`: P-25 |
-| 11 | Robustez (parser, SN, reset-venv) | vários | ⬜ | P-14 a P-19 |
+| 10 | Modo `.exe`, assistente e reinstalação | `haylou_boot.py`, `scripts/build_exe.bat` | 🟨 | build: V-11; assistente: V-12; P-12; V-13 a reexecutar; `--reinstall`: P-25, P-31 |
+| 11 | Robustez (parser, SN, reset-venv) | vários | 🟨 | P-14 e P-16 resolvidas (V-14, V-15); abertas: P-15, P-18, P-19 |
+| 12 | Build sem instalar e Release em rascunho | `scripts/build_exe.bat`, `.github/workflows/build-exe.yml` | ⬜ | só texto e teste offline: P-33, P-34 |
 
 ## Ordem de construção
 
-1 → 2 → 6 → 3 → 8 → 7 → 9 → 5 → 4 → 10 → 11 (já escritos até o 10; o 11 é o próximo lote).
+1 → 2 → 6 → 3 → 8 → 7 → 9 → 5 → 4 → 10 → 11 → 12 (tudo já escrito; falta provar no Windows, no fone e no GitHub).
 
 ## Próximos passos
 
-1. Rodar `build_exe.bat` e conferir o menu e a reinstalação (P-25, P-26). Depois decidir o que reescrever, na ordem de `docs/AUDITORIA.md` §3.
-2. Rodar o checklist abaixo no Windows e marcar as caixas (fecha P-02 a P-12).
-3. Decidir A-02 e aplicar o lote de robustez (fecha P-13 a P-16, com teste para cada um).
+1. Rodar `build_exe.bat` (ele reinstala) e conferir menu, reinstalação e atalho (P-25, P-26, P-30, P-31, P-34).
+2. Rodar o checklist abaixo e marcar as caixas.
+3. Confirmar a versão 1.2.0 e o fluxo de Release em rascunho (A-08). Depois: tag `v1.2.0`, esperar o workflow, abrir o rascunho em Releases, revisar e publicar (P-33).
 4. Gerar o exe de novo, atualizar a instalação e conferir o `watch.log` (V-13, P-02).
-5. Decidir A-01 (`test_install.py`) e A-04 (repositório no OneDrive) antes do primeiro push.
+5. Decidir A-03, A-04 e A-05 antes do primeiro push.
+6. Se um dia convier: provar o venv novo em Python 3.12 ou 3.13 no fone e reavaliar o pin (P-13, A-02).
 
 ## Decisões em aberto (dono)
 
 | ID | Pergunta | Quando decidir |
 | --- | --- | --- |
-| A-01 | `test_install.py` (suíte antiga) é removido ou reescrito? | antes do primeiro commit |
-| A-02 | Fixar os 9 pacotes `winrt-*` em `==3.2.1` (o validado no fone) ou liberar o 4.x? | antes de gerar o `.exe` oficial |
+| A-02 | O pin `winrt-*==3.2.1` é provisório (D-18). Liberar o 4.x só com teste no fone | quando houver motivo para sair do 3.2.1 |
 | A-03 | Assinar o `.exe` ou só documentar o aviso de antivírus? | já pode ser decidido (V-11) |
 | A-04 | Mover o clone para fora do OneDrive? (relato, não verificado: o OneDrive costuma travar repositórios) | antes do primeiro push |
 | A-05 | O padrão "menu: sim" do assistente do `.exe` (D-08) deve virar o padrão global (D-01)? | depois de P-04 |
-| A-07 | Ainda se usa o caminho `py haylou-windows.py` (venv, instalação por cópia de arquivos) ou só o `.exe`? Se só o `.exe`, esse caminho sai (AUDITORIA §3.4) | antes de refatorar `haylou_boot.py` |
+| A-07 | Decidida: só o `.exe` (D-16). Falta decidir se o venv de bootstrap também sai (~90 linhas) | depois de P-25 e P-26 |
+| A-08 | Confirmar `VERSION = 1.2.0` (assumida) e a Release em rascunho (D-19) | antes da primeira tag |
 
-## Checklist manual (só com o fone ou no Windows real)
+Fechadas: A-01 (`test_install.py` removido, 2026-12-12).
+
+## Checklist manual (só com o fone, no Windows real ou no GitHub)
 
 - [ ] `build_exe.bat` com instalação existente: `config.json` igual, atalho atualizado, pasta sem sobras (P-25)
 - [ ] `build_exe.bat` com o `config.json` fora do lugar (subpasta de `%LOCALAPPDATA%`) (P-25)
+- [ ] `build_exe.bat` com o `watch` rodando: a cópia do exe passa e o `watch` antigo sai (P-31, P-32)
+- [ ] `build_exe.bat noinstall`: gera o exe e não pergunta nada (P-34)
+- [ ] Tag `v1.2.0`: o workflow termina e cria o rascunho com o exe anexado; tag diferente de `VERSION` falha (P-33)
 - [ ] Menu: 30 teclas, redimensionar a janela, sem quadros empilhados, em Windows Terminal e conhost (P-26)
+- [x] `app.log` aparece com as etapas e os segundos depois de abrir o menu (V-21)
+- [x] Fone na case: o menu termina o carregamento em poucos segundos com "desconectado do Windows" (V-21)
+- [ ] Fone conectado: `status` e o menu continuam funcionando, sem recusar o fone (P-36)
+- [ ] Menu: tela de carregamento com o fone conectado (etapas, segundos) e com ele desconectado ("Sem elo" com o motivo); `Q` no carregamento segue sem o fone (P-35)
+- [ ] Menu com o fone desligado ou fora do alcance: "Tempo esgotado" em cerca de 20 s e o menu continua (P-30)
+- [ ] Menu: teclas apertadas durante uma consulta lenta não viram a próxima escolha (P-17)
 - [ ] `gamemode off` no console e conferir de ouvido (P-01)
 - [ ] `watch`: guardar e tirar da case, ler o `watch.log` (P-02)
 - [ ] `config auto on`, abrir o console (P-03)

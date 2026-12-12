@@ -1,4 +1,7 @@
-.build-venv/
-.build-work/
-dist/
+# Nada do build nem do app Haylou Sound entra no repositorio (RULES §2, D-12).
 __pycache__/
+*.py[cod]
+*.exe
+*.apk
+*.zip
+smali*/

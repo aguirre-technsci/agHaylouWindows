@@ -7,10 +7,17 @@ import re
 import shutil
 import sys
 import textwrap
+import time
+
+from haylou_config import VERSION, run_daemon, trace
 
 LEFT_W = 16          # largura interna da janela de categorias
 ROWS = 10            # linhas visíveis nas janelas (encolhe em console baixo)
 MIN_COLS, MIN_LINES = 45, 14   # abaixo disso o quadro não cabe: pede para aumentar a janela
+FRESH_SECONDS = 30.0  # valores lidos no carregamento valem por este tempo ao entrar numa categoria
+SPINNER = "|/-\\"      # indicador do carregamento (só ASCII)
+AUTO_TIMEOUT = 40.0  # ligar o modo jogo sozinho (até 3 tentativas) no carregamento
+OP_TIMEOUT = 20.0    # segundos esperando o fone numa operação do menu (fone mudo não trava o menu)
 
 CATEGORIES = [
     ("Jogo", ["gamemode", "auto", "delay", "menu"]),
@@ -113,6 +120,38 @@ def read_key() -> str:
             "w": "up", "s": "down", "a": "left", "d": "right"}.get(c, "")
 
 
+def peek_key() -> str:
+    """Tecla já digitada, sem esperar (''  se não há nenhuma). Usada na tela de carregamento."""
+    try:
+        import msvcrt
+    except ImportError:
+        return ""
+    return read_key() if msvcrt.kbhit() else ""
+
+
+TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+")
+
+
+def clean_problem(printed: str) -> str:
+    """Do que um comando imprimiu, a última linha que explica o erro: sem data e hora, sem 'erro:' nem o
+    nome da exceção, e sem a linha 'tentativa N/M sem sucesso'."""
+    linhas = [TIMESTAMP.sub("", l.strip()) for l in printed.splitlines() if l.strip()]
+    linhas = [l for l in linhas if not l.startswith("tentativa ")]
+    if not linhas:
+        return ""
+    return re.sub(r"^(?:[Ee]rro:\s*)?(?:\w+Error:\s*)?", "", linhas[-1]).strip()
+
+
+def flush_keys():
+    """Descarta teclas digitadas durante uma operação lenta (senão viram a próxima escolha, P-17)."""
+    try:
+        import msvcrt
+        while msvcrt.kbhit():
+            msvcrt.getwch()
+    except ImportError:
+        pass
+
+
 def box(title: str, lines, width: int, height: int):
     """Janela ASCII. width é a largura interna."""
     head = f"-[ {title} ]" if title else ""
@@ -125,8 +164,9 @@ def box(title: str, lines, width: int, height: int):
 
 
 class Menu:
-    def __init__(self, app, sess, keys=read_key, out=None):
-        self.app, self.sess, self.keys = app, sess, keys
+    def __init__(self, app, sess, keys=read_key, out=None, flush=flush_keys, peek=None):
+        self.app, self.sess, self.keys, self.flush = app, sess, keys, flush
+        self.peek = peek or peek_key
         self.out = out or sys.stdout
         self.color = "NO_COLOR" not in os.environ
         self.vt = True            # False: console sem ANSI; redesenha com 'cls'
@@ -141,51 +181,76 @@ class Menu:
         self.gestures = {}        # toque -> [esq, dir]
         self.message = "Bem-vindo! Escolha um caminho."
         self.link = "?"
+        self.booting = False      # True na tela de carregamento (antes de o menu ficar pronto)
+        self.step_text = ""       # etapa mostrada no carregamento
+        self.boot_info = (0, 0)   # (quadro do indicador, segundos decorridos)
+        self.problem = ""         # última linha de erro ao falar com o fone
+        self.loaded_at = 0.0      # quando os valores foram lidos pela última vez
 
     # ------------------------------------------------------------ dados
-    async def quiet(self, coro):
-        """Roda um comando guardando o que ele imprime, para mostrar na caixa de fala."""
+    async def quiet(self, coro, timeout=OP_TIMEOUT):
+        """Roda um comando guardando o que ele imprime (stdout e stderr, para nada estragar o quadro)
+        e mostra na caixa de fala. Fone mudo não trava o menu: passou de `timeout`, desiste."""
         buf = io.StringIO()
         result = None
         try:
-            with contextlib.redirect_stdout(buf):
-                result = await coro
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                result = await asyncio.wait_for(coro, timeout)
+        except asyncio.TimeoutError:
+            buf.write("Tempo esgotado: o fone não respondeu.\n")
+            trace(f"tempo esgotado ({timeout:g} s) em {getattr(coro, '__name__', 'operação')}")
+            self.sess.close()
         except Exception as e:  # noqa: BLE001
             buf.write(f"Erro: {e}\n")
+            trace(f"erro em {getattr(coro, '__name__', 'operação')}: {type(e).__name__}: {e}")
             self.sess.close()
         self.link = "OK" if self.sess.sock is not None else "SEM ELO"
         return result, buf.getvalue().strip()
 
-    async def busy(self, coro, text="Consultando o fone..."):
+    async def busy(self, coro, text="Consultando o fone...", timeout=OP_TIMEOUT):
         self.message = text
         self.draw()
-        result, printed = await self.quiet(coro)
+        result, printed = await self.quiet(coro, timeout)
         self.message = printed or "Feito."
         return result
 
     async def refresh(self, keys):
         """Lê de uma vez (um pedido só) os valores das opções da categoria."""
         app = self.app
+        tried = False
+
+        async def ask(coro):
+            """Sem elo depois de uma tentativa: não espera de novo em cada leitura (o valor fica '--')."""
+            nonlocal tried
+            if tried and self.sess.sock is None:
+                coro.close()
+                return None, ""
+            tried = True
+            res, printed = await self.quiet(coro)
+            if self.sess.sock is None and printed:
+                self.problem = clean_problem(printed)   # ex.: "Nenhum N55/Flowbuds pareado..."
+            return res, printed
+
         attrs = [k for k in keys if k in app.ATTRS]
         if attrs:
             mask = 0
             for k in attrs:
                 mask |= 1 << app.ATTRS[k][1]
-            items, _ = await self.quiet(
+            items, _ = await ask(
                 app.read_values(self.sess, app.OP_GET_RUN_INFO, mask.to_bytes(4, "big")))
             got = {i: d[-1] for i, d in items or [] if d}
             for k in attrs:
                 _, qid, table, _ = app.ATTRS[k]
                 self.values[k] = app.name_of(table, got[qid]) if qid in got else "--"
         if "nivel" in keys:
-            data, _ = await self.quiet(app.read_config(self.sess, app.CFG_ANC_LEVEL))
+            data, _ = await ask(app.read_config(self.sess, app.CFG_ANC_LEVEL))
             self.values["nivel"] = (app.name_of(app.ANC_LEVELS, data[1])
                                     if data and len(data) > 1 else "--")
         if "sono" in keys:
-            data, _ = await self.quiet(app.read_config(self.sess, app.CFG_SLEEP))
+            data, _ = await ask(app.read_config(self.sess, app.CFG_SLEEP))
             self.values["sono"] = app.name_of(app.ONOFF, data[-1]) if data else "--"
         if any(k.startswith("g:") for k in keys):
-            data, _ = await self.quiet(app.read_config(self.sess, app.CFG_GESTURE))
+            data, _ = await ask(app.read_config(self.sess, app.CFG_GESTURE))
             self.gestures = {}
             data = data or b""
             for i in range(0, len(data) - 2, 3):
@@ -257,6 +322,7 @@ class Menu:
             new = list(pair)
             new[int(side) - 1] = value
             await self.busy(app.cmd_gestures(sess, [tap] + new))
+        trace(f"alterar {key}={value or '-'}: {' | '.join(self.message.splitlines()) or '-'}")
         message = self.message
         await self.refresh(self.keys_here())
         self.message = message
@@ -270,7 +336,7 @@ class Menu:
         elif key == "info":
             await self.busy(app.cmd_info(sess))
         elif key == "scan":
-            await self.busy(app.cmd_scan(sess), "Lendo tudo, aguarde...")
+            await self.busy(app.cmd_scan(sess), "Lendo tudo, aguarde...", timeout=120.0)
         elif key == "list":
             await self.busy(sess.list_services())
         elif key == "reconnect":
@@ -283,7 +349,7 @@ class Menu:
             row = min(len(self.prev or []) + 1, lines)
             self.out.write(f"\x1b[{row};1H\x1b[K\x1b[?25h" if self.vt else "\n")  # cursor visível para digitar
             self.out.flush()
-            name = (await asyncio.get_running_loop().run_in_executor(None, input, "> ")).strip()
+            name = (await run_daemon(input, "> ")).strip()
             self.out.write("\x1b[?25l" if self.vt else "")
             self.prev = None  # o que foi digitado (e uma rolagem) sujou a tela: repinta tudo
             if name:
@@ -317,7 +383,8 @@ class Menu:
         for part in self.message.splitlines():
             speech += textwrap.wrap(part.strip(), width - 4) or [""]
         avail = lines - 8  # sobra depois de status (3), bordas das janelas (2), da fala (2) e do rodapé (1)
-        speech_h = max(1, min(max(3, len(speech)), 15, avail - ROWS))
+        # a mensagem (motivo do erro) vem antes da lista: a lista cede linhas até o mínimo de 4
+        speech_h = max(1, min(max(3, len(speech)), 15, avail - 4))
         rows_n = max(4, min(ROWS, avail - speech_h))
         speech_h = max(1, min(speech_h, avail - rows_n))
 
@@ -327,7 +394,12 @@ class Menu:
             left.append(f" {mark} {label}")
 
         rows, selected, title = [], 0, name
-        if self.depth == 2:
+        if self.booting:
+            frame, secs = self.boot_info
+            title = "CARREGANDO"
+            rows = ["", f"   {SPINNER[frame % len(SPINNER)]} {self.step_text}", "",
+                    f"   {secs} s    Q: seguir sem o fone"]
+        elif self.depth == 2:
             key = keys[self.item]
             title, selected = self.label(key), self.choice
             current = self.value(key)
@@ -349,7 +421,7 @@ class Menu:
 
         game = self.values.get("gamemode", "?")
         status = f" Elo: {self.link:<10} Modo jogo: {game.upper()}"
-        screen = box("FLOWBUDS N55", [status], width - 2, 1)
+        screen = box(f"FLOWBUDS N55 v{VERSION}", [status], width - 2, 1)
         a = box("MENU", self.window(left, self.cat, rows_n), LEFT_W, rows_n)
         b = box(title.upper(), self.window(rows, selected, rows_n), right, rows_n)
         screen += [f"{x} {y}" for x, y in zip(a, b)]
@@ -419,11 +491,14 @@ class Menu:
             if self.depth == 0:
                 if keys:
                     self.depth, self.item = 1, 0
-                    self.message = "Consultando o fone..."
-                    self.draw()
-                    await self.refresh(keys)
-                    self.message = ("'--' = o fone não informou essa opção."
-                                    if self.link == "OK" else "Sem resposta. O fone está conectado?")
+                    if self.link == "OK" and time.monotonic() - self.loaded_at < FRESH_SECONDS:
+                        self.message = "'--' = o fone não informou essa opção."  # já lido no carregamento
+                    else:
+                        self.message = "Consultando o fone..."
+                        self.draw()
+                        await self.refresh(keys)
+                        self.message = ("'--' = o fone não informou essa opção."
+                                        if self.link == "OK" else self.no_link_message())
                 elif key == "enter":
                     return "quit" if name == "Sair" else "console"
             elif self.depth == 1:
@@ -432,9 +507,9 @@ class Menu:
                 _, value = self.choices[self.choice]
                 self.depth = 1
                 await self.apply(keys[self.item], value)
-        elif key in ("esc", "left"):
-            self.depth = max(0, self.depth - 1)
-            self.message = "Voltando..."
+        elif key in ("esc", "left") and self.depth > 0:
+            self.depth -= 1
+            self.message = "Enter ou seta para a direita para entrar." if self.depth == 0 else "Enter confirma, Esc volta."
         return ""
 
     async def run(self, auto=False, delay=3.0) -> str:
@@ -450,21 +525,105 @@ class Menu:
             self.out.write("\x1b[?7h\x1b[?25h\x1b[?1049l" if self.vt else "\n")
             self.out.flush()
 
-    async def _loop(self, auto, delay) -> str:
-        app = self.app
-        self.message = "Abrindo o elo com o fone..."
-        self.draw()
+    async def _next_key(self) -> str:
+        """Espera uma tecla sem travar o redesenho: se a janela mudar de tamanho, redesenha na hora.
+        A leitura roda em thread daemon (run_daemon), então Ctrl+C não fica preso a ela."""
+        task = asyncio.ensure_future(run_daemon(self.keys))
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=0.3)
+                if done:
+                    return task.result()
+                if tuple(shutil.get_terminal_size((80, 30))) != self.size:
+                    self.draw()
+        finally:
+            if not task.done():
+                task.cancel()
+
+    def no_link_message(self, before: str = "") -> str:
+        """Texto de quando o fone não respondeu: o motivo que o programa viu e o que fazer. Curto, para
+        caber na caixa de fala de um console baixo."""
+        parts = [self.problem or "Sem elo com o fone.",
+                 "Conecte o fone ao Windows (fechado no app do celular) e entre numa categoria para tentar de novo."]
+        return "\n".join(([before] if before else []) + parts)
+
+    def all_keys(self):
+        return [k for _, ks in CATEGORIES for k in (ks or [])]
+
+    async def startup(self, auto: bool, delay: float):
+        """Tudo o que o menu precisa antes de ficar pronto: conecta, liga o modo jogo (se auto) e lê
+        o valor de todas as opções de uma vez, para entrar nas categorias sem esperar."""
+        app, auto_msg = self.app, ""
         if auto:
+            self.step_text = "Esperando o fone estabilizar..."
             await asyncio.sleep(delay)
-            ok, _ = await self.quiet(app.ensure_game_mode(self.sess, True, attempts=3))
-            self.message = ("Modo jogo ligado automaticamente." if ok
-                            else "Não consegui ligar o modo jogo. O fone está conectado?")
+            self.step_text = "Ligando o modo jogo..."
+            ok, printed = await self.quiet(app.ensure_game_mode(self.sess, True, attempts=3), AUTO_TIMEOUT)
+            auto_msg = ("Modo jogo ligado automaticamente." if ok
+                        else "Não consegui ligar o modo jogo.")
+            if not ok and self.sess.sock is None:
+                # sem elo: ler as opções esperaria tudo de novo (os tempos se somariam); vai direto ao aviso
+                self.problem = clean_problem(printed)
+                self.message = self.no_link_message(auto_msg)
+                return
+        self.step_text = "Procurando o fone pareado..."
+        await self.refresh(self.all_keys())
+        self.loaded_at = time.monotonic()
+        if self.link != "OK":
+            self.message = self.no_link_message(auto_msg)
+        elif self.values.get("gamemode", "--") == "--":
+            self.message = "O fone conectou, mas não respondeu à consulta. Entre numa categoria para tentar de novo."
         else:
-            self.message = "Bem-vindo! Escolha um caminho."
-        await self.refresh(["gamemode"])
-        loop = asyncio.get_running_loop()
+            self.message = auto_msg or "Tudo pronto. Escolha um caminho."
+
+    def set_step(self, fn):
+        try:
+            self.sess.step = fn      # a Session chama isto a cada etapa da conexão
+        except AttributeError:       # sessão de teste sem esse campo
+            pass
+
+    async def loading(self, work):
+        """Tela de carregamento: indicador girando, etapa atual e segundos. Q (ou Esc) segue sem o fone."""
+        task = asyncio.ensure_future(work)
+        self.booting, t0, frame = True, time.monotonic(), 0
+        trace(f"menu v{VERSION}: carregando")
+
+        def on_step(text):
+            self.step_text = text
+            trace(f"etapa: {text} (+{time.monotonic() - t0:.1f} s)")
+        self.set_step(on_step)
+        try:
+            while not task.done():
+                self.boot_info = (frame, int(time.monotonic() - t0))
+                self.message = "Abrindo o elo com o fone... pode levar alguns segundos."
+                self.draw()
+                frame += 1
+                if self.peek() in ("quit", "esc"):
+                    task.cancel()   # sem esperar: um await do WinRT pode demorar a ceder ao cancelamento
+                    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    trace(f"Q: segui sem o fone depois de {time.monotonic() - t0:.1f} s")
+                    self.sess.close()
+                    self.link = "SEM ELO"
+                    self.message = "Segui sem o fone. Entre numa categoria para tentar de novo."
+                    return
+                await asyncio.wait({task}, timeout=0.15)
+            await asyncio.gather(task, return_exceptions=True)
+        finally:
+            self.booting = False
+            self.set_step(lambda text: None)
+            trace(f"carregamento terminou em {time.monotonic() - t0:.1f} s; elo={self.link}"
+                  + (f"; {self.problem}" if self.problem and self.link != "OK" else ""))
+
+    async def _loop(self, auto, delay) -> str:
+        await self.loading(self.startup(auto, delay))
         while True:
             self.draw()
-            result = await self.handle(await loop.run_in_executor(None, self.keys))
+            key = await self._next_key()
+            if not key:
+                continue
+            started = time.monotonic()
+            result = await self.handle(key)
             if result:
                 return result
+            if time.monotonic() - started > 0.3:
+                self.flush()  # operação lenta: teclas acumuladas nela não valem (P-17)

@@ -30,6 +30,15 @@ def wr(path, data):
         fh.write(data)
 
 
+import contextlib
+
+
+@contextlib.contextmanager
+def contextlib_redirect(buf):
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        yield buf
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -37,10 +46,6 @@ class Base(unittest.TestCase):
         os.makedirs(self.here)
         self.boot, self.C, self.entry = fresh(os.path.join(self.tmp, "Local"))
         self.app = self.C.APP_DIR
-        self.files = {n: ("# " + n + "\n").encode() for n in self.boot.APP_FILES}
-        for n, b in self.files.items():
-            wr(os.path.join(self.here, n), b)
-        wr(os.path.join(self.here, "outro.py"), "# nao meu\n")
         self.boot.HERE = self.here
         sys.argv = ["haylou-windows.py"]
         self.ps, self.calls = [], []
@@ -66,70 +71,24 @@ class Base(unittest.TestCase):
                 return e.code
 
 
-class Instalacao(Base):
-    def test_primeira_execucao_move_e_cria_atalho(self):
-        self.assertEqual(self.run_setup(["s"]), 0)
-        for n, b in self.files.items():
-            self.assertEqual(rd(os.path.join(self.app, n)), b)
-            self.assertFalse(os.path.exists(os.path.join(self.here, n)))
-        self.assertTrue(os.path.exists(os.path.join(self.here, "outro.py")))
-        self.assertEqual(self.cfg()["setup"], "done")
-        t = self.ps_text()
-        self.assertIn("GetFolderPath('Desktop')", t)
-        self.assertIn(os.path.join(self.app, "haylou-windows.py"), t)
-        self.assertEqual(self.calls[0][1]["env"]["HAYLOU_BOOT"], "1")
-
-    def test_nao_repete(self):
-        self.run_setup(["s"]); self.boot.HERE = self.app; self.ps.clear()
-        def boom(*a): raise AssertionError("perguntou de novo")
-        with mock.patch.object(self.boot, "interactive", lambda: True), mock.patch("builtins.input", boom):
+class FonteNaoInstala(Base):
+    """Rodando o código-fonte (py), nada é copiado nem instalado: só o .exe se instala (D-16)."""
+    def test_fonte_nao_copia_nem_pergunta(self):
+        def boom(*a): raise AssertionError("perguntou")
+        with mock.patch.object(self.boot, "interactive", lambda: True), mock.patch("builtins.input", boom), \
+             mock.patch.object(self.boot, "_powershell", boom):
             self.assertIsNone(self.boot.first_run_setup())
-        self.assertEqual(self.ps, [])
+        self.assertFalse(os.path.exists(self.app))
 
-    def test_recusar(self):
-        self.assertIsNone(self.run_setup(["n"]))
-        self.assertEqual(self.cfg()["setup"], "declined")
-        self.assertTrue(os.path.exists(os.path.join(self.here, "menu_ascii.py")))
-        self.assertIsNone(self.run_setup([]))          # não pergunta de novo
-        self.assertEqual(self.run_setup(["s"], force=True), 0)   # --install
-        self.assertEqual(self.cfg()["setup"], "done")
-
-    def test_sem_console_nao_pergunta(self):
-        self.assertIsNone(self.run_setup([], tty=False))
-        self.assertFalse(os.path.exists(os.path.join(self.app, "config.json")))
-
-    def test_atalho_falha_mas_marca_done(self):
-        self.run_setup(["s"], ps_rc=1)
-        self.assertEqual(self.cfg()["setup"], "done")
-
-    def test_arquivo_faltando_adia(self):
-        os.remove(os.path.join(self.here, "haylou_session.py"))
-        self.assertIsNone(self.run_setup(["s"]))
-        self.assertFalse(os.path.exists(os.path.join(self.app, "config.json")))
-
-    def test_versao_nova_pergunta_atualizar(self):
-        self.run_setup(["s"])
-        for n, b in self.files.items():
-            wr(os.path.join(self.here, n), b + (b"# v2\n" if n == "haylou_session.py" else b""))
-        self.assertEqual(self.run_setup(["s"]), 0)
-        self.assertEqual(rd(os.path.join(self.app, "haylou_session.py")), self.files["haylou_session.py"] + b"# v2\n")
-
-    def test_repo_git_copia_e_mantem(self):
-        os.makedirs(os.path.join(self.here, ".git"))
-        self.assertEqual(self.run_setup(["s"]), 0)
-        for n in self.files:
-            self.assertTrue(os.path.exists(os.path.join(self.here, n)))
-            self.assertTrue(os.path.exists(os.path.join(self.app, n)))
-
-    def test_atualizacao_apaga_menu_rpg_antigo(self):
-        os.makedirs(self.app); wr(os.path.join(self.app, "menu_rpg.py"), "")
-        self.run_setup(["s"])
-        self.assertFalse(os.path.exists(os.path.join(self.app, "menu_rpg.py")))
+    def test_install_no_fonte_aponta_para_o_exe(self):
+        with mock.patch.object(self.boot, "interactive", lambda: True), mock.patch("builtins.print") as pr:
+            self.boot.first_run_setup(True)
+        self.assertIn(".exe", pr.call_args[0][0]); self.assertFalse(os.path.exists(self.app))
 
     def test_apostrofo_no_caminho(self):
         with mock.patch.object(self.boot, "_powershell", lambda s: self.ps.append(base64.b64encode(s.encode("utf-16-le"))) or 0):
-            self.boot._create_shortcut("C:\\a\\python.exe", "C:\\O'Neil\\x.py", "C:\\O'Neil")
-        self.assertIn("C:\\O''Neil\\x.py", self.ps_text())
+            self.boot._create_shortcut("C:\\O'Neil\\HaylouN55.exe", "C:\\O'Neil")
+        self.assertIn("C:\\O''Neil\\HaylouN55.exe", self.ps_text()); self.assertIn("--atalho", self.ps_text())
 
     def test_pause_so_pelo_atalho(self):
         e = self.entry
@@ -267,19 +226,13 @@ class ConfigEMenu(Base):
 class Divisao(Base):
     def test_menu_encontra_todos_os_nomes_na_entrada(self):
         nomes = set(re.findall(r"app\.([A-Za-z_]+)", rd(os.path.join(ROOT, "menu_ascii.py"), "r")))
-        self.assertEqual([n for n in sorted(nomes) if not hasattr(self.entry, n)], [])
+        cmds = sys.modules["haylou_commands"]                      # o menu usa o módulo de comandos direto
+        self.assertEqual([n for n in sorted(nomes) if not hasattr(cmds, n)], [])
 
-    def test_repo_detectado_com_git_na_pasta_acima(self):   # layout src/: .git fica na raiz
-        os.makedirs(os.path.join(self.tmp, "repo", ".git")); src = os.path.join(self.tmp, "repo", "src"); os.makedirs(src)
-        self.boot.HERE = src
-        self.assertTrue(self.boot._is_repo())
-        self.boot.HERE = self.here
-        self.assertFalse(self.boot._is_repo())
-
-    def test_app_files_acompanha_os_arquivos_do_repo(self):
-        no_repo = {f for f in os.listdir(ROOT) if f.endswith(".py") and not f.startswith("test_")}
-        no_repo.add("requirements.txt")
-        self.assertEqual(set(self.boot.APP_FILES), no_repo)
+    def test_build_importa_todos_os_modulos_do_programa(self):  # no .exe, módulo sem --hidden-import some
+        bat = rd(os.path.join(os.path.dirname(ROOT), "scripts", "build_exe.bat"), "r")
+        mods = {f[:-3] for f in os.listdir(ROOT) if f.endswith(".py") and f != "haylou-windows.py"}
+        self.assertEqual([m for m in sorted(mods) if f"--hidden-import {m} " not in bat], [])
 
     def test_protocolo_bate_com_os_bytes_validados_no_fone(self):
         p = importlib.import_module("haylou_protocol")
@@ -292,6 +245,7 @@ class Divisao(Base):
 class PipFixo(Base):
     def test_venv_novo_fixa_pip_e_desliga_checagem(self):
         b, cmds = self.boot, []
+        wr(os.path.join(self.here, "requirements.txt"), "winrt-runtime\n")
         estado = {"ok": False}
         def fake_run(cmd, erro): cmds.append(cmd); estado["ok"] = cmd[-2:] == ["-r", os.path.join(self.here, "requirements.txt")]
         with mock.patch.dict(os.environ, {}, clear=False), \
@@ -314,29 +268,28 @@ class TarefaEDesinstalacao(Base):
         return lambda s: self.ps.append(base64.b64encode(s.encode("utf-16-le"))) or rc
 
     def test_vbs_aspas_e_janela_oculta(self):
-        t = self.boot.vbs_text("C:\\Py Dir\\pythonw.exe", "C:\\App\\haylou-windows.py")
-        self.assertIn('sh.Run """C:\\Py Dir\\pythonw.exe"" ""C:\\App\\haylou-windows.py"" watch", 0, False', t)
+        t = self.boot.vbs_text("C:\\Py Dir\\HaylouN55.exe")
+        self.assertIn('sh.Run "\"\"C:\\Py Dir\\HaylouN55.exe\"\" watch", 0, False', t)
         self.assertTrue(t.endswith("\r\n"))
 
     def test_install_task_cria_vbs_utf16_e_tarefa(self):
-        b = self.boot
-        pydir = os.path.join(self.tmp, "venv", "Scripts"); os.makedirs(pydir); wr(os.path.join(pydir, "pythonw.exe"), "")
-        os.makedirs(self.app); wr(os.path.join(self.app, "haylou-windows.py"), "")
-        with mock.patch.object(b, "_powershell", self._fake_ps()), mock.patch.object(b.sys, "executable", os.path.join(pydir, "python.exe")):
+        b = self.boot; exe = os.path.join(self.app, b.EXE_NAME)
+        os.makedirs(self.app); wr(exe, "MZ")
+        with mock.patch.object(b, "FROZEN", True), mock.patch.object(b, "_powershell", self._fake_ps()):
             self.assertTrue(b.install_task())
         vbs = os.path.join(self.app, "watch.vbs")
         self.assertTrue(rd(vbs).startswith((b"\xff\xfe", b"\xfe\xff")))          # BOM UTF-16
         with open(vbs, encoding="utf-16", newline="") as fh:
-            vbs_lido = fh.read()
-        self.assertEqual(vbs_lido,
-                         b.vbs_text(os.path.join(pydir, "pythonw.exe"), os.path.join(self.app, "haylou-windows.py")))
+            self.assertEqual(fh.read(), b.vbs_text(exe))
         t = self.ps_text()
-        for trecho in ("wscript.exe", "//B //Nologo", b.TASK_NAME, "AtLogOn", "ExecutionTimeLimit", "Register-ScheduledTask", "pythonw.exe"):
+        for trecho in ("wscript.exe", "//B //Nologo", b.TASK_NAME, "AtLogOn", "ExecutionTimeLimit", "Register-ScheduledTask"):
             self.assertIn(trecho, t)
 
-    def test_install_task_exige_instalacao(self):
+    def test_install_task_exige_instalacao_e_exe(self):
         with mock.patch.object(self.boot, "_powershell", self._fake_ps()):
-            self.assertFalse(self.boot.install_task())
+            with mock.patch.object(self.boot, "FROZEN", True):
+                self.assertFalse(self.boot.install_task())          # exe ainda não instalado
+            self.assertFalse(self.boot.install_task())              # código-fonte: não cria tarefa
         self.assertEqual(self.ps, [])
 
     def test_remove_task_apaga_vbs(self):
@@ -592,12 +545,49 @@ class ReinstalacaoLimpa(Base):
         self.assertFalse(self.roda(resp="n"))
         self.assertEqual(self.conteudo(), antes)
 
-    def test_falha_ao_apagar_deixa_o_config_guardado(self):
-        self.instalado(); guardado = os.path.join(self.tmp, "stage"); os.makedirs(guardado)
-        with mock.patch.object(self.boot.tempfile, "mkdtemp", lambda **k: guardado), \
-             mock.patch.object(self.boot, "_wipe", lambda app: [("venv", OSError("em uso"))]):
+    def test_falha_ao_apagar_ainda_devolve_o_config_e_avisa(self):
+        from contextlib import redirect_stdout
+        self.instalado(); antes = rd(os.path.join(self.app, "config.json"))
+        def limpeza_parcial(app, keep=()):
+            os.remove(os.path.join(app, "config.json"))          # a limpeza levou o config...
+            return [("venv", OSError("em uso"))]                 # ...e deixou um arquivo preso
+        out = io.StringIO()
+        with mock.patch.object(self.boot, "_wipe", limpeza_parcial), redirect_stdout(out):
+            self.assertTrue(self.roda())                         # o exe novo já está no lugar: não é falha
+        self.assertEqual(rd(os.path.join(self.app, "config.json")), antes)
+        self.assertEqual(rd(os.path.join(self.app, "HaylouN55.exe")), b"MZ-exe-novo")
+        self.assertIn("não consegui apagar venv", out.getvalue())
+
+    def test_copia_que_falha_nao_apaga_nada(self):
+        self.instalado(); antes = self.conteudo(); exe_velho = rd(os.path.join(self.app, "HaylouN55.exe"))
+        with mock.patch.object(self.boot, "_copy_exe", lambda: False):
             self.assertFalse(self.roda())
-        self.assertEqual(json.loads(rd(os.path.join(guardado, "config.json"), "r")), self.CFG)
+        self.assertEqual(self.conteudo(), antes)                  # copia primeiro, apaga depois
+        self.assertEqual(rd(os.path.join(self.app, "HaylouN55.exe")), exe_velho)
+        self.assertEqual(json.loads(rd(os.path.join(self.app, "config.json"), "r")), self.CFG)
+
+    def test_copia_do_exe_tenta_4_vezes_e_nao_apaga_se_falhar(self):
+        self.instalado(); antes = self.conteudo()
+        with mock.patch.object(self.boot, "_powershell", lambda s: 0), \
+             mock.patch.object(self.boot.shutil, "copy2", side_effect=OSError("em uso")), \
+             mock.patch.object(self.boot.time, "sleep") as dorme:
+            self.assertFalse(self.boot._copy_exe())
+        self.assertEqual(dorme.call_count, 4)
+        self.assertEqual(self.conteudo(), antes)
+
+    def test_copia_do_exe_funciona_na_segunda_tentativa(self):
+        import shutil as _sh
+        self.instalado(); real, vezes = _sh.copy2, []
+        def instavel(a, b):
+            vezes.append(1)
+            if len(vezes) == 1:
+                raise OSError("o Windows ainda não soltou o exe")
+            return real(a, b)
+        with mock.patch.object(self.boot, "_powershell", lambda s: 0), \
+             mock.patch.object(self.boot.shutil, "copy2", instavel), mock.patch.object(self.boot.time, "sleep"):
+            self.assertTrue(self.boot._copy_exe())
+        self.assertEqual(len(vezes), 2)
+        self.assertEqual(rd(os.path.join(self.app, "HaylouN55.exe")), b"MZ-exe-novo")
 
     def test_recusa_exe_de_dentro_da_pasta_e_pasta_errada(self):
         self.instalado()
@@ -648,10 +638,11 @@ class Auditoria(Base):
             async def request(s, op, payload, timeout=3.0):
                 enviados.append(op); return None
 
-        with mock.patch.object(e, "log", lambda *a: None):
+        cmds = sys.modules["haylou_commands"]
+        with mock.patch.object(cmds, "log", lambda *a: None):
             ok = asyncio.run(e.ensure_game_mode(Mudo(), True, attempts=2, wait=0))
         self.assertFalse(ok)
-        self.assertNotIn(e.OP_SET_DEVICE_INFO, enviados)           # só consultas, nenhum "ligar" às cegas
+        self.assertNotIn(cmds.OP_SET_DEVICE_INFO, enviados)           # só consultas, nenhum "ligar" às cegas
 
     def test_ensure_game_mode_envia_quando_a_consulta_diz_desligado(self):
         e, estado, enviados = self.entry, [False], []
@@ -684,6 +675,60 @@ class Auditoria(Base):
         self.assertEqual(b.find_config(), b.C.config_path())
 
 
+class SessaoRespostaAtrasada(Base):
+    def _sessao(self, chunks):
+        S = sys.modules["haylou_session"]
+
+        class Fake(S.Session):
+            async def ensure(s): s.sock = object()
+            async def _write(s, data): pass
+            async def _read_chunk(s, timeout):
+                await asyncio.sleep(0.005)
+                return chunks.pop(0)() if chunks else b""
+        return Fake()
+
+    def test_resposta_tardia_de_pedido_com_timeout_e_descartada(self):
+        P = sys.modules["haylou_protocol"]
+        async def cenario():
+            self.assertIsNone(await sess.request(P.OP_GET_RUN_INFO, b"\x00", timeout=0.03))  # SN 1: sem resposta
+            tarde = P.build_frame(P.OP_GET_RUN_INFO, bytes([1, 9, 9]), 0)    # ecoa o SN 1 (velho)
+            certa = lambda: P.build_frame(P.OP_GET_RUN_INFO, bytes([2, 7, 7]), 0)  # ecoa o SN 2
+            sess_chunks.extend([lambda: tarde, certa])
+            return await sess.request(P.OP_GET_RUN_INFO, b"\x00", timeout=1.0)
+        sess_chunks = []
+        sess = self._sessao(sess_chunks)
+        f = asyncio.run(cenario())
+        self.assertEqual(f.payload, bytes([2, 7, 7]))                       # a resposta do pedido atual
+        self.assertIn(1, sess.stale)
+
+    def test_resposta_sem_eco_de_sn_continua_aceita(self):
+        P = sys.modules["haylou_protocol"]
+        sess = self._sessao([lambda: P.build_frame(P.OP_GET_RUN_INFO, b"", 0)])
+        f = asyncio.run(sess.request(P.OP_GET_RUN_INFO, b"\x00", timeout=1.0))
+        self.assertEqual(f.op, P.OP_GET_RUN_INFO)
+
+
+class ThreadDaemon(Base):
+    def test_run_daemon_devolve_resultado_e_propaga_erro(self):
+        C = self.C
+        async def main():
+            self.assertEqual(await C.run_daemon(lambda a, b: a + b, 2, 3), 5)
+            with self.assertRaises(EOFError):
+                def falha(): raise EOFError()
+                await C.run_daemon(falha)
+        asyncio.run(main())
+
+    def test_run_daemon_nao_segura_o_encerramento(self):
+        import threading, time
+        C, solta = self.C, threading.Event()
+        async def main():
+            t = asyncio.ensure_future(C.run_daemon(solta.wait))     # "input" que nunca recebe Enter
+            await asyncio.sleep(0.05); t.cancel()
+        t0 = time.monotonic(); asyncio.run(main())                   # com run_in_executor isto esperaria a thread
+        self.assertLess(time.monotonic() - t0, 2)
+        solta.set()
+
+
 class ResetVenvSeguro(Base):
     def _roda(self, pasta):
         with mock.patch.dict(os.environ, {"HAYLOU_VENV": pasta, "HAYLOU_BOOT": "1"}), \
@@ -701,6 +746,257 @@ class ResetVenvSeguro(Base):
         v = os.path.join(self.tmp, "venv"); os.makedirs(v); wr(os.path.join(v, "pyvenv.cfg"), "home = x")
         self._roda(v)
         self.assertFalse(os.path.exists(v))
+
+
+class PortadosDeB(Base):
+    """Comportamentos que vieram da outra linha de trabalho e foram unidos a esta (D-17)."""
+    ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+    def _ma(self):
+        spec = importlib.util.spec_from_file_location("ma", os.path.join(ROOT, "menu_ascii.py"))
+        ma = importlib.util.module_from_spec(spec); spec.loader.exec_module(ma)
+        return ma
+
+    def _menu(self, keys=()):
+        import types
+        ma, teclas, out = self._ma(), iter(keys), io.StringIO()
+        sess = types.SimpleNamespace(sock=None, close=lambda: None)
+        self.cmds = sys.modules["haylou_commands"]              # o que o menu recebe de verdade (main -> open_menu)
+        m = ma.Menu(self.cmds, sess, keys=lambda: next(teclas), out=out); m.color = False
+        return ma, m, out
+
+    def test_config_com_bom_e_lido(self):
+        os.makedirs(self.app)
+        wr(os.path.join(self.app, "config.json"), b"\xef\xbb\xbf" + json.dumps({"auto_on": True}).encode())
+        self.assertTrue(self.C.load_config()["auto_on"])
+
+    def test_varredura_tambem_le_config_com_bom(self):
+        p = os.path.join(self.tmp, "Local", "Antigo", "haylou-velho", "config.json"); os.makedirs(os.path.dirname(p))
+        wr(p, b"\xef\xbb\xbf" + json.dumps(dict(self.C.CONFIG_DEFAULTS, menu=True)).encode())
+        self.assertEqual(self.boot.find_config(), p)
+
+    def test_titulo_do_menu_mostra_a_versao(self):
+        ma, m, out = self._menu()
+        with mock.patch.object(ma.shutil, "get_terminal_size", lambda *a: os.terminal_size((80, 30))):
+            m.draw()
+        self.assertIn("v" + self.C.VERSION, self.ANSI.sub("", out.getvalue()))
+
+    def _desconectado(self):
+        class Desconectado:
+            sock = None
+            def step(s, texto): pass
+            def close(s): s.sock = None
+            async def request(s, op, payload, timeout=3.0):
+                raise RuntimeError("Nenhum N55/Flowbuds pareado. Pareie no Windows primeiro.")
+        ma, out = self._ma(), io.StringIO()
+        self.cmds = sys.modules["haylou_commands"]
+        m = ma.Menu(self.cmds, Desconectado(), keys=lambda: "", out=out); m.color = False
+        return ma, m
+
+    def test_fone_desconectado_o_menu_reclama_com_o_motivo(self):
+        ma, m = self._desconectado()
+        asyncio.run(m.loading(m.startup(False, 0)))
+        self.assertEqual(m.link, "SEM ELO")
+        self.assertIn("Nenhum N55/Flowbuds pareado", m.message)       # o motivo real, não só "?"
+        self.assertIn("tentar de novo", m.message)
+        self.assertNotIn("Bem-vindo", m.message)
+        self.assertNotIn("Tudo pronto", m.message)
+        self.assertFalse(m.booting)
+
+    def test_tela_de_carregamento_mostra_etapa_e_segundos(self):
+        ma, m = self._desconectado()
+        m.booting, m.step_text, m.boot_info = True, "Abrindo o canal Bluetooth...", (1, 7)
+        quadro = "\n".join(m.render(80, 24))
+        self.assertIn("CARREGANDO", quadro)
+        self.assertIn("Abrindo o canal Bluetooth...", quadro)
+        self.assertIn("7 s", quadro)
+        self.assertIn("Q: seguir sem o fone", quadro)
+        self.assertLessEqual(len(m.render(80, 24)), 24)
+
+    def test_q_no_carregamento_segue_sem_o_fone(self):
+        ma, m = self._desconectado()
+        m.peek = lambda: "quit"
+        asyncio.run(m.loading(asyncio.sleep(30)))                      # um fone que nunca responde
+        self.assertFalse(m.booting)
+        self.assertEqual(m.link, "SEM ELO")
+        self.assertIn("Segui sem o fone", m.message)
+
+    def test_valores_lidos_no_carregamento_evitam_nova_consulta_ao_entrar(self):
+        import time
+        ma, m = self._desconectado()
+        m.sess.sock, m.link, m.loaded_at = object(), "OK", time.monotonic()
+        async def nao_deve_consultar(*a, **k):
+            raise AssertionError("consultou de novo")
+        with mock.patch.object(m, "refresh", nao_deve_consultar):
+            asyncio.run(m.handle("enter"))
+        self.assertEqual(m.depth, 1)
+
+    def test_sessao_falha_na_hora_se_o_windows_diz_que_o_fone_esta_desconectado(self):
+        import types
+        S = importlib.import_module("haylou_session")
+        estado = types.SimpleNamespace(CONNECTED=1, DISCONNECTED=0)
+        mods = {}
+        for nome in ("winrt", "winrt.windows", "winrt.windows.devices", "winrt.windows.devices.bluetooth"):
+            mods[nome] = types.ModuleType(nome)
+        mods["winrt.windows.devices.bluetooth"].BluetoothConnectionStatus = estado
+        with mock.patch.dict(sys.modules, mods):
+            sess = S.Session()
+            sess.dev = types.SimpleNamespace(connection_status=0)       # desconectado
+            with self.assertRaises(RuntimeError) as ctx:
+                sess._require_connected()
+            self.assertIn("desconectado do Windows", str(ctx.exception))
+            self.assertIsNone(sess.dev)                                 # procura de novo na próxima
+            sess.dev = types.SimpleNamespace(connection_status=1)       # conectado: segue
+            sess._require_connected()
+
+            class Quebrado:                                             # propriedade que falha: não bloqueia
+                @property
+                def connection_status(self): raise OSError("x")
+            sess.dev = Quebrado()
+            sess._require_connected()
+
+    def test_auto_sem_elo_nao_soma_a_leitura_das_opcoes(self):
+        ma, m = self._desconectado()
+        chamadas = []
+        async def falha_o_auto(sess, on=True, attempts=6, wait=3.0):
+            print("  erro: RuntimeError: O fone está pareado, mas desconectado do Windows.")
+            sess.sock = None; return False
+        async def nao_le(keys): chamadas.append(keys)
+        m.app = types_ns = __import__("types").SimpleNamespace(ensure_game_mode=falha_o_auto)
+        with mock.patch.object(m, "refresh", nao_le):
+            asyncio.run(m.loading(m.startup(True, 0)))
+        self.assertEqual(chamadas, [])                                  # só um tempo de espera, não dois
+        self.assertIn("Não consegui ligar o modo jogo", m.message)
+        self.assertIn("desconectado do Windows", m.message)
+
+    def test_trace_so_grava_em_arquivo_e_registra_etapas_e_erros(self):
+        ma, m = self._desconectado()
+        err = io.StringIO()
+        with contextlib_redirect(err) as saida:
+            asyncio.run(m.loading(m.startup(False, 0)))
+        self.assertEqual(saida.getvalue(), "")                          # nada impresso: o quadro do menu não suja
+        arq = os.path.join(self.app, "app.log")
+        texto = rd(arq, "r")
+        self.assertIn("menu v" + self.C.VERSION + ": carregando", texto)
+        self.assertIn("carregamento terminou", texto)
+        self.assertIn("elo=SEM ELO", texto)
+        self.assertIn("Nenhum N55/Flowbuds pareado", texto)             # o motivo fica no arquivo
+        self.assertTrue(re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", texto))
+
+    def test_trace_gira_o_arquivo_grande_e_o_log_do_watch_continua_igual(self):
+        os.makedirs(self.app, exist_ok=True)
+        wr(os.path.join(self.app, "app.log"), b"x" * 200_001)
+        self.C.trace("novo")
+        self.assertTrue(os.path.exists(os.path.join(self.app, "app.log.old")))
+        self.assertIn("novo", rd(os.path.join(self.app, "app.log"), "r"))
+        with mock.patch("builtins.print") as pr:
+            self.C.log("do watch")
+        self.assertIn("do watch", rd(os.path.join(self.app, "watch.log"), "r"))
+        pr.assert_called_once()                                          # o log do watch ainda imprime
+
+    def test_clean_problem_tira_data_erro_e_tentativas(self):
+        ma = self._ma()
+        sujo = ("2026-12-12 08:30:59   erro: RuntimeError: O fone está pareado, mas desconectado do Windows.\n"
+                "2026-12-12 08:30:59   tentativa 3/3 sem sucesso\n")
+        self.assertEqual(ma.clean_problem(sujo), "O fone está pareado, mas desconectado do Windows.")
+        self.assertEqual(ma.clean_problem("Erro: Nenhum N55/Flowbuds pareado."), "Nenhum N55/Flowbuds pareado.")
+        self.assertEqual(ma.clean_problem(""), "")
+
+    def test_fone_desconectado_nao_repete_tentativas(self):
+        S = importlib.import_module("haylou_session")
+        cmds, chamadas = sys.modules["haylou_commands"], []
+
+        class Fora:
+            sock = None
+            def close(s): pass
+            async def request(s, op, payload, timeout=3.0):
+                chamadas.append(op); raise S.NotConnected("O fone está pareado, mas desconectado do Windows.")
+
+        with mock.patch.object(cmds, "log", lambda *a: None), mock.patch.object(cmds.asyncio, "sleep", side_effect=AssertionError("esperou")):
+            ok = asyncio.run(cmds.ensure_game_mode(Fora(), True, attempts=3, wait=3.0))
+        self.assertFalse(ok)
+        self.assertEqual(len(chamadas), 1)                              # uma tentativa, sem espera de 3 s
+
+    def test_aviso_de_sem_elo_cabe_em_console_baixo(self):
+        ma, m = self._desconectado()
+        m.problem = "O fone está pareado, mas desconectado do Windows. Tire-o da case ou ligue-o."
+        m.message = m.no_link_message("Não consegui ligar o modo jogo.")
+        for lines in (20, 18, 24):
+            quadro = "\n".join(m.render(78, lines))
+            self.assertIn("desconectado do Windows", quadro, lines)       # o motivo não fica escondido
+            self.assertIn("tentar de novo", quadro, lines)
+            self.assertLessEqual(len(m.render(78, lines)), lines)
+
+    def test_quiet_desiste_de_fone_mudo_e_captura_stderr(self):
+        import asyncio
+        ma, m, out = self._menu()
+        fechou = []; m.sess.close = lambda: fechou.append(1)
+        async def mudo(): await asyncio.sleep(5)
+        async def barulhento():
+            print("fora", file=sys.stderr); print("dentro"); return 7
+        r, txt = asyncio.run(m.quiet(mudo(), 0.05))
+        self.assertIsNone(r); self.assertIn("Tempo esgotado", txt); self.assertEqual(fechou, [1])
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            r, txt = asyncio.run(m.quiet(barulhento()))
+        self.assertEqual(r, 7); self.assertIn("fora", txt); self.assertEqual(err.getvalue(), "")
+
+    def test_refresh_sem_elo_consulta_uma_vez_so(self):
+        import asyncio
+        ma, m, out = self._menu()
+        chamadas = []
+        async def rv(*a, **k): chamadas.append("values"); return None
+        async def rc(*a, **k): chamadas.append("config"); return None
+        with mock.patch.object(self.cmds, "read_values", rv), mock.patch.object(self.cmds, "read_config", rc):
+            asyncio.run(m.refresh(["anc", "nivel", "sono"]))
+        self.assertEqual(chamadas, ["values"])                  # a 1ª tentativa falhou: as outras nem esperam
+        self.assertIn("auto", m.values)                          # o que é local continua aparecendo
+
+    def test_teclas_acumuladas_em_operacao_lenta_sao_descartadas(self):
+        import asyncio
+        for demora, esperado in ((0.45, 1), (0.0, 0)):
+            ma, m, out = self._menu(["down", "quit"])
+            async def sem_refresh(keys): pass
+            m.refresh = sem_refresh
+            flushes = []; m.flush = lambda: flushes.append(1)
+            async def lento(key, _d=demora, _o=m.handle):
+                await asyncio.sleep(_d); return await _o(key)
+            m.handle = lento
+            with mock.patch.object(ma.shutil, "get_terminal_size", lambda *a: os.terminal_size((80, 30))):
+                asyncio.run(m.run())
+            self.assertEqual(len(flushes), esperado, demora)
+
+    def test_janela_redimensionada_redesenha_sem_esperar_tecla(self):
+        import asyncio, time
+        ma, m, out = self._menu()
+        def tecla_lenta():
+            time.sleep(0.8); return "quit"
+        m.keys = tecla_lenta; m.size = (80, 30)
+        desenhos = []; m.draw = lambda: desenhos.append(1)
+        with mock.patch.object(ma.shutil, "get_terminal_size", lambda *a: os.terminal_size((100, 40))):
+            tecla = asyncio.run(m._next_key())
+        self.assertEqual(tecla, "quit"); self.assertGreaterEqual(len(desenhos), 1)
+
+    def test_esc_na_lista_de_categorias_nao_diz_voltando(self):
+        import asyncio
+        ma, m, out = self._menu()
+        m.depth = 0; m.message = "antes"
+        asyncio.run(m.handle("esc"))
+        self.assertEqual((m.depth, m.message), (0, "antes"))
+        m.depth = 1; asyncio.run(m.handle("esc"))
+        self.assertEqual(m.depth, 0); self.assertNotIn("Voltando", m.message)
+
+    def test_stop_watch_nao_casa_instalador_numa_pasta_com_watch_no_nome(self):
+        padroes = re.findall(r"-match '([^']+)'", self.boot.STOP_WATCH_PS)
+        self.assertEqual(len(padroes), 2)                        # pythonw e exe: os dois filtros
+        self.assertNotIn("-like '* watch*'", self.boot.STOP_WATCH_PS)
+        for padrao in padroes:
+            self.assertIsNone(re.search(padrao, r'"C:\Users\x\my watch dir\HaylouN55.exe" --install'))
+            self.assertTrue(re.search(padrao, r'"C:\Users\x\HaylouN55.exe" watch'))
+            self.assertTrue(re.search(padrao, r'"C:\py\pythonw.exe" "C:\x\haylou-windows.py" watch '))
+
+    def test_requirements_fixa_todas_as_versoes(self):
+        linhas = [l for l in rd(os.path.join(ROOT, "requirements.txt"), "r").splitlines() if l.strip()]
+        self.assertTrue(linhas and all(re.fullmatch(r"winrt-[\w.]+==\d+\.\d+\.\d+", l.strip()) for l in linhas), linhas)
 
 
 class TestNadaNoRepositorio(unittest.TestCase):
@@ -722,6 +1018,40 @@ class TestNadaNoRepositorio(unittest.TestCase):
                 mock.patch.object(sys, "pycache_prefix", tmp):  # o que escapar vai para tmp
             fresh(tmp)
             self.assertTrue(sys.dont_write_bytecode)
+
+
+class TestFluxoBuildRelease(unittest.TestCase):
+    """Build sem instalar e Release em rascunho: só texto dos arquivos; nada disto roda aqui (P-33, P-34)."""
+    REPO = os.path.dirname(ROOT)
+
+    def test_noinstall_pula_a_reinstalacao_e_o_workflow_usa_ele(self):
+        bat = rd(os.path.join(self.REPO, "scripts", "build_exe.bat"), "r")
+        self.assertLess(bat.index('if /i "%~1"=="noinstall" goto :fim'), bat.index("--reinstall"))
+        self.assertLess(bat.index("if defined CI goto :fim"), bat.index("--reinstall"))
+        self.assertIn("python -c", bat)  # sem o launcher `py`, aceita o python do PATH
+        yml = rd(os.path.join(self.REPO, ".github", "workflows", "build-exe.yml"), "r")
+        self.assertIn("scripts\\build_exe.bat noinstall", yml)
+        self.assertIn('tags: ["v*"]', yml)
+        self.assertIn("gh release create", yml)
+        self.assertIn("--draft", yml)               # nunca publica sozinho
+        self.assertIn("contents: write", yml)       # a Release precisa; nada além disso
+        self.assertIn("VERSION", yml)               # a tag tem de bater com a versão do programa
+
+    def test_arquivos_do_repositorio_estao_limpos(self):
+        bat = rd(os.path.join(self.REPO, "scripts", "build_exe.bat"))
+        self.assertNotIn(b"\n", bat.replace(b"\r\n", b""))   # .bat com LF puro pode errar nos rótulos
+        attrs = rd(os.path.join(self.REPO, ".gitattributes"), "r")
+        self.assertIn("*.bat text eol=crlf", attrs)
+        ign = rd(os.path.join(self.REPO, ".gitignore"), "r").split()
+        for aposentado in (".build-venv/", ".build-work/", "dist/"):   # D-12: o build não grava no repositório
+            self.assertNotIn(aposentado, ign)
+        for item in ("__pycache__/", "*.exe", "*.apk"):                # RULES §2: nada do app nem binário
+            self.assertIn(item, ign)
+        self.assertRegex(self.boot_version(), r"\d+\.\d+\.\d+")
+
+    @staticmethod
+    def boot_version():
+        return re.search(r'VERSION = "([^"]+)"', rd(os.path.join(ROOT, "haylou_config.py"), "r")).group(1)
 
 
 if __name__ == "__main__":

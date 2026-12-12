@@ -7,7 +7,7 @@ Controle do **Haylou Flowbuds N55** pelo PC com Windows 11, sem o app Android. O
 ## Requisitos
 
 - Windows 11, fone N55 pareado e conectado ao Windows, e o app Haylou fechado no celular.
-- Python 3.9 a 3.13 (o 3.14 não foi testado com os pacotes `winrt-*`).
+- Python 3.9 a 3.13 (o 3.14 não foi testado com os pacotes `winrt-*`). Os `winrt-*` ficam fixados em 3.2.1.
 
 ## Uso
 
@@ -18,14 +18,7 @@ py .\src\haylou-windows.py status     # um comando e sai
 py .\src\haylou-windows.py watch      # religa o modo jogo toda vez que o fone conectar
 ```
 
-Na primeira execução o script cria um venv, instala as dependências e oferece instalar em `%LOCALAPPDATA%\haylou-windows` com um atalho na Área de Trabalho. Rodando de um clone do git, ele **copia** os arquivos e não apaga nada do repositório.
-
-```powershell
-py .\src\haylou-windows.py install-task   # watch no logon, sem janela (Agendador + VBS oculto)
-py .\src\haylou-windows.py remove-task    # remove a tarefa
-py .\src\haylou-windows.py --install      # refaz a instalação e o atalho
-py .\src\haylou-windows.py --uninstall    # remove tarefa, atalho e a pasta instalada (pergunta antes)
-```
+Com `py` é o modo de desenvolvimento: na primeira execução o script cria um venv em `%LOCALAPPDATA%\haylou-windows\venv` e instala as dependências. **Nada é instalado nem copiado**; atalho, tarefa de logon e desinstalação são do `.exe` (abaixo).
 
 ## Executável (.exe)
 
@@ -35,9 +28,11 @@ Um arquivo só, sem precisar de Python. Na primeira abertura ele roda um assiste
 .\scripts\build_exe.bat          # gera %LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe e instala (usa Python 3.9 a 3.13; o 3.14 não tem os pacotes winrt)
 ```
 
-Sem Python local: o workflow `build-exe` (GitHub Actions, aba Actions > Run workflow) gera o `.exe` como artefato. `HaylouN55.exe --uninstall` desfaz tudo; `--install` refaz o assistente.
+`.\scripts\build_exe.bat noinstall` só gera o exe, sem reinstalar. Sem Python local: o workflow `build-exe` (GitHub Actions, aba Actions > Run workflow) gera o `.exe` como artefato. `HaylouN55.exe --uninstall` desfaz tudo (atalho, tarefa e pasta); `--install` refaz o assistente; `install-task` e `remove-task` ligam e desligam o `watch` no logon.
 
 O build termina instalando o exe novo (`HaylouN55.exe --reinstall`, pergunta antes): guarda o `config.json` (se não estiver no lugar, procura nas subpastas de `%LOCALAPPDATA%`), apaga a pasta instalada, copia o exe, devolve o `config.json` e refaz o atalho da Área de Trabalho. A subpasta `build` é mantida.
+
+**Download.** Quando houver Release publicada, o `HaylouN55.exe` e o "Source code (zip)" ficam na aba Releases. As Releases nascem como rascunho, criadas por uma tag `v*` (igual à versão do programa, hoje 1.2.0), e o autor publica depois de conferir (BUILD §4). O exe não é assinado: o antivírus pode avisar (A-03).
 
 ## Configuração
 
@@ -62,18 +57,19 @@ Layout do repositório:
 | --- | --- |
 | `src/` | o programa (os arquivos abaixo, todos na mesma pasta) |
 | `tests/` | testes offline |
-| `scripts/` | `build_exe.bat` |
+| `scripts/` | `build_exe.bat` (gravado em CRLF) |
 | `docs/` | documentação (comece por `docs/STATE.md`) |
 
-Arquivos de `src/` (a lista `APP_FILES` em `haylou_boot.py` é o que o instalador leva):
+Arquivos de `src/` (cada módulo precisa de um `--hidden-import` em `scripts/build_exe.bat`; um teste confere):
 
 | Arquivo | Papel |
 | --- | --- |
 | `haylou-windows.py` | Entrada: comandos, console, `watch` |
+| `haylou_commands.py` | Comandos do fone (`cmd_*`) e `config`; o menu usa direto |
 | `haylou_protocol.py` | Frames e atributos (funções puras) |
 | `haylou_session.py` | Conexão com o fone (WinRT/RFCOMM) |
 | `haylou_config.py` | `config.json`, log e trava |
-| `haylou_boot.py` | Venv, instalação, tarefa de logon, desinstalação |
+| `haylou_boot.py` | Venv, assistente e instalação do `.exe`, tarefa de logon, desinstalação, reinstalação |
 | `menu_ascii.py` | Menu ASCII opcional |
 
 ## Aviso

@@ -115,13 +115,9 @@ def ensure_python():
     _relaunch(venv_py)
 
 
-# ---------------------------------------------------------------- instalação (1ª execução)
-# Move os arquivos do programa para C.APP_DIR e cria o atalho na Área de Trabalho. O resultado
-# fica em config.json ("setup": "done" | "declined"), para não perguntar de novo.
-# ATENÇÃO: se criar um .py novo que o programa importa, acrescente-o em APP_FILES.
-APP_FILES = ("haylou-windows.py", "menu_ascii.py", "haylou_protocol.py", "haylou_config.py",
-             "haylou_session.py", "haylou_boot.py", "requirements.txt")
-OBSOLETE_FILES = ("menu_rpg.py",)  # nomes antigos: apagados da pasta instalada na atualização
+# ---------------------------------------------------------------- instalação (só o .exe)
+# Só o .exe se instala (assistente, atalho, tarefa de logon); o resultado fica em config.json
+# ("setup": "done" | "declined"). Rodando o código-fonte nada é copiado nem instalado (D-16).
 SHORTCUT_NAME = "Haylou N55.lnk"
 
 
@@ -182,7 +178,7 @@ def _powershell(script: str) -> int:
         return -1
 
 
-def _create_shortcut(target: str, script, workdir: str) -> bool:
+def _create_shortcut(target: str, workdir: str) -> bool:
     """Atalho na Área de Trabalho via PowerShell/WScript.Shell. O script segue em
     -EncodedCommand para acentos e espaços nos caminhos não quebrarem aspas."""
     def q(t: str) -> str:
@@ -193,7 +189,7 @@ def _create_shortcut(target: str, script, workdir: str) -> bool:
         "$lnk=Join-Path ([Environment]::GetFolderPath('Desktop')) '" + q(SHORTCUT_NAME) + "';"
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($lnk);"
         "$s.TargetPath='" + q(target) + "';"
-        "$s.Arguments='" + ("\"" + q(script) + "\" " if script else "") + "--atalho';"
+        "$s.Arguments='--atalho';"
         "$s.WorkingDirectory='" + q(workdir) + "';"
         "$s.Description='Haylou Flowbuds N55 - modo jogo e opcoes';"
         "$s.Save();"
@@ -202,116 +198,38 @@ def _create_shortcut(target: str, script, workdir: str) -> bool:
     return _powershell(ps) == 0
 
 
-def _is_repo() -> bool:
-    """Pasta do script é um clone do git? Então copia em vez de mover, para não apagar do repositório."""
-    # o .git fica na raiz do repositório, uma pasta acima de src/
-    return any(os.path.exists(os.path.join(d, ".git")) for d in (HERE, os.path.dirname(HERE)))
-
-
-def _move_files() -> bool:
-    """Copia APP_FILES de HERE para C.APP_DIR e confere o conteúdo. Fora de um repositório git,
-    apaga os originais (mover); dentro de um, mantém. Só mexe nesses arquivos."""
-    os.makedirs(C.APP_DIR, exist_ok=True)
-    for n in APP_FILES:
-        shutil.copy2(os.path.join(HERE, n), os.path.join(C.APP_DIR, n))
-    if any(_read_bytes(os.path.join(HERE, n)) != _read_bytes(os.path.join(C.APP_DIR, n)) for n in APP_FILES):
-        print("A cópia não conferiu com o original; não apaguei nada.")
-        return False
-    for n in OBSOLETE_FILES:
-        try:
-            os.remove(os.path.join(C.APP_DIR, n))
-        except OSError:
-            pass
-    if _is_repo():
-        print("Pasta do script é um repositório git: copiei os arquivos e mantive os originais.")
-        return True
-    for n in APP_FILES:
-        try:
-            os.remove(os.path.join(HERE, n))
-        except OSError as e:
-            print(f"Copiei, mas não consegui apagar {n} da pasta antiga ({e}).")
-    return True
-
-
-def _run_installed():
-    """Relança a partir da pasta instalada (sem os flags de instalação) e encerra."""
-    args = [a for a in sys.argv[1:] if a != "--install"]
-    env = dict(os.environ, HAYLOU_BOOT="1")  # o interpretador atual já funciona
-    sys.exit(subprocess.call([sys.executable, os.path.join(C.APP_DIR, APP_FILES[0])] + args, env=env))
-
-
 def first_run_setup(force: bool = False):
+    """Assistente de primeiro uso: só no .exe. Rodando o código-fonte, não instala nada."""
     if not interactive():
         return
     if FROZEN:
         return _setup_exe(force)
-    state = C.load_config()["setup"]
-    missing = [n for n in APP_FILES if not os.path.exists(os.path.join(HERE, n))]
-    inside = _same_dir(HERE, C.APP_DIR)
-
-    if inside:
-        if state == "done" and not force:
-            return
-        if not _ask(f"Criar o atalho \"{SHORTCUT_NAME[:-4]}\" na Área de Trabalho?"):
-            _set_setup("declined")
-            return
-    else:
-        if state == "declined" and not force:
-            return
-        if missing:
-            print(f"Instalação adiada: faltam na pasta do script: {', '.join(missing)}.")
-            return
-        if state == "done" and not force:
-            # já instalado; esta é outra cópia (ex.: versão nova baixada). Só age se for diferente.
-            if all(_read_bytes(os.path.join(HERE, n)) == _read_bytes(os.path.join(C.APP_DIR, n))
-                   for n in APP_FILES):
-                return
-            if _ask(f"Há uma versão diferente instalada em {C.APP_DIR}. Atualizar com esta (move os arquivos)?"):
-                if _move_files():
-                    _run_installed()
-            return
-        if not _ask(
-            f"Primeira execução. Posso instalar em {C.APP_DIR}?\n"
-            f"  - {'COPIAR' if _is_repo() else 'MOVER'} {', '.join(APP_FILES)} para lá"
-            f"{'' if _is_repo() else ' (saem desta pasta)'}\n"
-            f"  - criar o atalho \"{SHORTCUT_NAME[:-4]}\" na Área de Trabalho\n"
-            f"  (o venv e o config.json já ficam nessa pasta)"
-        ):
-            _set_setup("declined")
-            print("Ok, não instalo. Para instalar depois: py haylou-windows.py --install")
-            return
-        if not _move_files():
-            return  # não marca como feito; tenta de novo na próxima
-
-    script = os.path.join(C.APP_DIR, APP_FILES[0])
-    if _create_shortcut(sys.executable, script, C.APP_DIR):
-        print(f"Atalho \"{SHORTCUT_NAME[:-4]}\" criado na Área de Trabalho.")
-    else:
-        print("Não consegui criar o atalho. Para tentar de novo: py haylou-windows.py --install")
-    _set_setup("done")  # marca mesmo sem o atalho, para não repetir a cada execução
-    if not inside:
-        _run_installed()
+    if force:
+        print("Instalar é pelo .exe: gere com scripts\\build_exe.bat e rode HaylouN55.exe --install.")
 
 
 # ---------------------------------------------------------------- tarefa de logon (watch) e desinstalação
 TASK_NAME = "Haylou N55 Modo Jogo"
 VBS_NAME = "watch.vbs"
-# Encerra só o watch em segundo plano (pythonw), nunca um console aberto pelo usuário.
+# Encerra todo processo cujo ÚLTIMO argumento é `watch` (o da tarefa e também um `HaylouN55.exe watch`
+# que o usuário tenha aberto num console). Console e menu não casam; um caminho com " watch" no meio do
+# nome também não, senão o instalador mataria a si mesmo. A parte
+# do pythonw é de instalações antigas pelo código-fonte: um watch velho seguraria a trava e o novo sairia.
 STOP_WATCH_PS = (
     "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | "
-    "Where-Object { $_.CommandLine -like '*haylou-windows.py*' -and $_.CommandLine -like '* watch*' } | "
+    "Where-Object { $_.CommandLine -like '*haylou-windows.py*' -and $_.CommandLine -match '\\swatch\\s*$' } | "
     "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };"
     "Get-CimInstance Win32_Process -Filter \"Name='" + EXE_NAME + "'\" | "
-    "Where-Object { $_.CommandLine -like '* watch*' } | "
+    "Where-Object { $_.CommandLine -match '\\swatch\\s*$' } | "
     "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };"
 )
 
 
-def vbs_text(pythonw: str, script=None) -> str:
+def vbs_text(exe: str) -> str:
     """VBScript que inicia o watch com janela oculta (estilo 0) e sem esperar. Dentro de uma
-    string VBS, "" vale um aspas literal; por isso cada caminho vai entre "" duplos."""
-    cmd = f'""{pythonw}""' + (f' ""{script}""' if script else "") + " watch"
-    return ("' Gerado pelo haylou-windows.py (install-task). Inicia o watch sem janela.\r\n"
+    string VBS, "" vale um aspas literal; por isso o caminho vai entre "" duplos."""
+    cmd = f'""{exe}"" watch'
+    return ("' Gerado pelo HaylouN55.exe (install-task). Inicia o watch sem janela.\r\n"
             'Set sh = CreateObject("WScript.Shell")\r\n'
             f'sh.Run "{cmd}", 0, False\r\n')
 
@@ -322,25 +240,18 @@ def _q(t: str) -> str:
 
 def install_task() -> bool:
     """Cria a tarefa de logon que roda o watch sem nenhuma janela:
-    Agendador -> wscript //B watch.vbs -> pythonw (oculto). Recria se já existir."""
-    if FROZEN:
-        script = None
-        pyw = os.path.join(C.APP_DIR, EXE_NAME)  # a tarefa sempre usa a cópia instalada
-        if not os.path.exists(pyw):
-            print(f"O programa ainda não está instalado. Rode primeiro: {EXE_NAME} --install")
-            return False
-    else:
-        script = os.path.join(C.APP_DIR, APP_FILES[0])
-        if not os.path.exists(script):
-            print("O programa ainda não está instalado. Rode primeiro: py haylou-windows.py --install")
-            return False
-        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-        if not os.path.exists(pyw):
-            pyw = sys.executable  # a janela continua oculta pelo VBS (estilo 0)
+    Agendador -> wscript //B watch.vbs -> HaylouN55.exe (oculto). Recria se já existir."""
+    if not FROZEN:
+        print(f"A tarefa de logon é do .exe instalado: {EXE_NAME} install-task")
+        return False
+    exe = os.path.join(C.APP_DIR, EXE_NAME)  # a tarefa sempre usa a cópia instalada
+    if not os.path.exists(exe):
+        print(f"O programa ainda não está instalado. Rode primeiro: {EXE_NAME} --install")
+        return False
     vbs = os.path.join(C.APP_DIR, VBS_NAME)
     try:
         with open(vbs, "w", encoding="utf-16", newline="") as fh:  # UTF-16 com BOM: aceita acentos no caminho
-            fh.write(vbs_text(pyw, script))
+            fh.write(vbs_text(exe))
     except OSError as e:
         print(f"Não consegui gravar {vbs}: {e}")
         return False
@@ -358,7 +269,7 @@ def install_task() -> bool:
         return False
     print(f"Tarefa \"{TASK_NAME}\" criada: o watch inicia sozinho no logon, sem janela, e já foi iniciado.")
     print(f"Registro em {os.path.join(C.APP_DIR, 'watch.log')}. Para remover: "
-          f"{(EXE_NAME if FROZEN else 'py haylou-windows.py')} remove-task")
+          f"{EXE_NAME} remove-task")
     return True
 
 
@@ -420,15 +331,23 @@ def _same_file(a: str, b: str) -> bool:
 
 def _copy_exe() -> bool:
     """Copia este .exe para a pasta do programa. Se o watch em segundo plano estiver rodando a
-    cópia antiga, ele é encerrado antes (o Windows não deixa sobrescrever um .exe em uso)."""
+    cópia antiga, ele é encerrado antes (o Windows não deixa sobrescrever um .exe em uso) e, como o
+    Windows demora um instante para soltar o arquivo, a cópia tenta 4 vezes."""
     dst = os.path.join(C.APP_DIR, EXE_NAME)
-    try:
-        os.makedirs(C.APP_DIR, exist_ok=True)
-        if os.path.exists(dst):
-            _powershell(STOP_WATCH_PS)
-        shutil.copy2(sys.executable, dst)
-    except OSError as e:
-        print(f"Não consegui copiar para {C.APP_DIR} ({e}).")
+    if os.path.exists(dst):
+        _powershell(STOP_WATCH_PS)
+    err = None
+    for _ in range(4):
+        try:
+            os.makedirs(C.APP_DIR, exist_ok=True)
+            shutil.copy2(sys.executable, dst)
+            err = None
+            break
+        except OSError as e:
+            err = e
+            time.sleep(0.5)
+    if err is not None:
+        print(f"Não consegui copiar para {C.APP_DIR} ({err}). Feche o programa e tente de novo; nada foi apagado.")
         return False
     if not _same_file(sys.executable, dst):
         print("A cópia não conferiu com o original.")
@@ -481,7 +400,7 @@ def _setup_exe(force: bool = False):
     _step(n, total, "Atalho na Área de Trabalho", "Para abrir o programa com dois cliques.")
     atalho = tarefa = False
     if _ask("Criar o atalho?"):
-        atalho = _create_shortcut(dst, None, C.APP_DIR)
+        atalho = _create_shortcut(dst, C.APP_DIR)
         if atalho:
             print(f"      Atalho \"{SHORTCUT_NAME[:-4]}\" criado na Área de Trabalho.")
         else:
@@ -524,7 +443,7 @@ KEEP_ON_WIPE = {"build"}  # o exe novo roda de dentro de build\dist, e o venv de
 
 def _is_json_dict(path: str) -> bool:
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             return isinstance(json.load(fh), dict)
     except (OSError, ValueError):
         return False
@@ -533,7 +452,7 @@ def _is_json_dict(path: str) -> bool:
 def _is_our_config(path: str) -> bool:
     """config.json de outro programa também se chama assim: só vale o que tem as nossas chaves."""
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
         return False
@@ -561,11 +480,11 @@ def find_config(root=None, max_depth: int = 6, seconds: float = 30.0):
     return max(found, key=lambda p: ("haylou" in p.lower(), os.path.getmtime(p)))
 
 
-def _wipe(app: str):
-    """Apaga tudo dentro de `app`, menos KEEP_ON_WIPE. Devolve [(nome, erro)] do que não saiu."""
+def _wipe(app: str, keep=KEEP_ON_WIPE):
+    """Apaga tudo dentro de `app`, menos o que está em `keep`. Devolve [(nome, erro)] do que não saiu."""
     erros = []
     for n in os.listdir(app):
-        if n.lower() in KEEP_ON_WIPE:
+        if n.lower() in keep:
             continue
         p = os.path.join(app, n)
         try:
@@ -586,8 +505,8 @@ def _write_atomic(path: str, data: bytes):
 
 
 def reinstall() -> bool:
-    """Reinstalação limpa a partir DESTE .exe (o build chama no fim): guarda o config.json, apaga a
-    pasta instalada, copia o exe, devolve o config.json e refaz o atalho. Se havia tarefa de logon,
+    """Reinstalação limpa a partir DESTE .exe (o build chama no fim): guarda o config.json, copia o
+    exe novo, apaga o resto da pasta instalada, devolve o config.json e refaz o atalho. Se havia tarefa de logon,
     ela é recriada (o watch.vbs some junto com a pasta). A configuração nunca fica só na pasta
     apagada: a cópia de segurança em %TEMP% só é removida depois de conferida."""
     app = os.path.normpath(C.APP_DIR)
@@ -627,30 +546,21 @@ def reinstall() -> bool:
         return False
 
     had_task = _powershell("if(-not (Get-ScheduledTask -TaskName '" + _q(TASK_NAME) + "' -ErrorAction SilentlyContinue)){exit 3}") == 0
-    _powershell(STOP_WATCH_PS)
-    os.makedirs(app, exist_ok=True)
-    erros = _wipe(app)
-    if erros:
-        for n, e in erros:
-            print(f"Não consegui apagar {n}: {e}")
-        print(f"Pare o programa e rode de novo. Seu config.json está guardado em {saved or '(não havia)'}.")
-        return False
-    if saved:  # config primeiro: se o resto falhar, a configuração já está no lugar
-        _write_atomic(C.config_path(), _read_bytes(saved))
     dst = os.path.join(app, EXE_NAME)
-    try:
-        shutil.copy2(exe, dst)
-    except OSError as e:
-        print(f"Não consegui copiar o exe para {app}: {e}")
+    # Copia o exe novo ANTES de apagar qualquer coisa: se a cópia falhar, a instalação antiga fica intacta.
+    if not _copy_exe():  # encerra o watch antigo e tenta algumas vezes
+        shutil.rmtree(stage, ignore_errors=True)
         return False
-    if not _same_file(exe, dst):
-        print("A cópia do exe não conferiu com o original.")
-        return False
-    if saved and _read_bytes(C.config_path()) != _read_bytes(saved):
-        print(f"O config.json devolvido não confere; a cópia está em {saved}.")
-        return False
+    erros = _wipe(app, KEEP_ON_WIPE | {EXE_NAME.lower()})
+    if saved:  # a configuração volta mesmo que algum arquivo velho tenha ficado preso
+        _write_atomic(C.config_path(), _read_bytes(saved))
+        if _read_bytes(C.config_path()) != _read_bytes(saved):
+            print(f"O config.json devolvido não confere; a cópia está em {saved}.")
+            return False
     shutil.rmtree(stage, ignore_errors=True)
-    atalho = _create_shortcut(dst, None, app)
+    for n, e in erros:
+        print(f"  não consegui apagar {n}: {e} (sobrou na pasta; o programa novo já está no lugar)")
+    atalho = _create_shortcut(dst, app)
     tarefa = install_task() if had_task else None
     print("\nReinstalado:")
     print(f"  - programa: {dst}")

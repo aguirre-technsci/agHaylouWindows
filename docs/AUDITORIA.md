@@ -27,6 +27,8 @@ Escopo: todo `src/`, `scripts/build_exe.bat`, o workflow e os testes. Método: l
 
 ## 3. O que reescrever, em ordem (minha opinião; decisão sua)
 
+> **Feito depois, offline (D-15):** item 2 (comandos em `haylou_commands.py`), e partes de a, b, d e c abaixo: resposta tardia por SN, `watch` a 1 s, `input` em thread daemon, `pip freeze` no build. **Item 4 feito (D-16):** só o `.exe` se instala; o venv de bootstrap ficou. **Não feito:** item 3 e a decisão de A-02.
+
 1. **Nada antes de provar no fone** o que já existe (P-02, P-21). Reescrever comando não verificado é refatorar no escuro.
 2. **`haylou-windows.py` (540 linhas) → separar `commands.py`** (todos os `cmd_*`, `handle`, `HELP`) e deixar na entrada só `main`, `console`, `watch`. Motivo: o menu hoje lê nomes da entrada por `sys.modules[__name__]` (frágil; existe um teste só para vigiar isso). Com um módulo de comandos, o menu importa direto. Custo: um arquivo novo em `APP_FILES` e no `--hidden-import`.
 3. **Fonte única para opções**: `CATEGORIES`, `LABELS` e `WARN` do menu repetem o que `ATTRS` e `HELP` já dizem. Gerar menu e ajuda a partir de uma tabela evita item novo esquecido numa das três.
@@ -42,5 +44,5 @@ Escopo: todo `src/`, `scripts/build_exe.bat`, o workflow e os testes. Método: l
 
 ## 5. Limpeza de documentação
 
-- `test_install.py` não está mais no repositório, mas BUILD §6, ARCHITECTURE §4, STATE (A-01) e SCIENCE-AUDIT (V-09) ainda o citam. Sugestão: fechar A-01 como "removido".
-- `.gitignore` ainda lista `.build-venv/` e `.build-work/`, que o D-12 aposentou.
+- ~~`test_install.py` ainda citado~~ feito (2026-12-12): A-01 fechada como "removido"; BUILD, ARCHITECTURE, STATE, CLAUDE.md e SCIENCE-AUDIT atualizados.
+- ~~`.gitignore` com `.build-venv/` e `.build-work/`~~ feito: limpo (CHANGELOG, união A+B).

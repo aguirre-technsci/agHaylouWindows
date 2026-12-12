@@ -4,6 +4,75 @@ Formato: Keep a Changelog, em pt-BR. Datas ISO. Decisões em ARCHITECTURE §10; 
 
 ## [Não lançado]
 
+### 2026-12-12 (depois dos logs do autor, fone na case)
+**Corrigido** (`watch.log` e `app.log` do Windows do autor, V-21)
+- Com o fone desconectado o auto-ligar ainda fazia 3 tentativas com 3 s de espera (9 s). Agora `NotConnected` (fone fora da conexão) encerra `ensure_game_mode` na primeira tentativa, sem esperar.
+- A caixa de mensagem tinha 2 linhas num console de ~20 linhas e escondia o motivo e a dica: a lista de opções agora cede linhas (mínimo 4) para a mensagem caber. O motivo vinha com data e hora e "erro: RuntimeError:"; agora sai limpo ("O fone está pareado, mas desconectado do Windows...").
+- 3 testes; testes: 90.
+
+### 2026-12-12 (log de diagnóstico)
+**Adicionado** (D-21; offline, P-37)
+- `app.log` em `%LOCALAPPDATA%\haylou-windows`: o menu e o console gravam etapas da conexão com o tempo de cada uma ("Abrindo o canal Bluetooth... +2.3 s"), quanto o carregamento levou, o motivo quando não há elo, tempos esgotados, erros e o que foi alterado no fone. Só em arquivo (`trace` nunca imprime, para não sujar o quadro do menu); 200 KB e vira `app.log.old`. Nada sai da máquina. O `watch.log` continua como era.
+- Serve para medir onde a abertura demora (o que o CHANGELOG anterior deixou "não medido").
+- 2 testes; testes: 87.
+
+### 2026-12-12 (carregamento que passava de 60 s com o fone desconectado)
+**Corrigido** (print do autor: 63 s em "Abrindo o canal Bluetooth...", com o limite de 20 s por operação)
+- Os tempos se somavam: o auto-ligar esperava até 60 s e, falhando, a leitura das opções esperava de novo. Agora o auto-ligar tem limite de 40 s e, sem elo, o menu vai direto ao aviso, sem repetir a espera.
+- `Session` confere `connection_status` antes de abrir o canal e falha na hora com "O fone está pareado, mas desconectado do Windows" (abrir o canal com o fone fora da conexão leva dezenas de segundos para falhar; **não medido**, a causa é a mais provável pelo print, P-36). Se a propriedade faltar ou der erro, segue como antes.
+- `Q` no carregamento não espera mais o cancelamento terminar (um `await` do WinRT pode demorar a ceder).
+- 2 testes; testes: 85.
+
+### 2026-12-12 (tela de carregamento do menu)
+**Corrigido** (visto no console do autor: com o fone desconectado o menu ficava em "Abrindo o elo com o fone..." sem dizer nada e depois mostrava "Bem-vindo")
+- Fone sem elo: o menu agora diz "Sem elo com o fone." com o motivo que o programa viu (ex.: "Nenhum N55/Flowbuds pareado") e o que conferir. Fone conectado que não responde à consulta também é avisado; "Tudo pronto" só aparece com o modo jogo lido.
+
+**Adicionado** (D-20; offline, falta ver no Windows, P-35)
+- Tela de carregamento antes de o menu ficar pronto: indicador girando, etapa atual ("Procurando o fone pareado...", "Abrindo o canal Bluetooth...", "Lendo o estado do fone..."), segundos decorridos e `Q` para seguir sem o fone. O limite de 20 s por operação continua valendo.
+- O carregamento já lê o valor de todas as opções (uma consulta por tipo, não uma por categoria); entrar numa categoria nos 30 s seguintes não consulta de novo.
+- 4 testes (reclama com o motivo, tela de carregamento, Q segue sem o fone, sem nova consulta ao entrar); testes: 83. Tirando o motivo da mensagem, o teste falha.
+- Onde o tempo de abertura é gasto (enumerar dispositivos, tentar os 3 UUIDs, consultar) **não foi medido**: a tela de carregamento mostra a etapa e os segundos para isso aparecer.
+
+### 2026-12-12 (união das linhas A e B, 1.2.0)
+Duas cópias do projeto, saídas do mesmo ponto, seguiram caminhos diferentes. Base: a linha A (D-15, D-16); entram de B só as proteções abaixo (D-17). Todos os números são offline (V-18 a V-20).
+
+**Adicionado**
+- `build_exe.bat noinstall`: só gera o exe, sem reinstalar (em CI continua valendo a variável `CI`). Sem o launcher `py`, o build aceita o `python` do PATH se for 3.9 a 3.13 (o runner do GitHub pode não ter o `py`; P-34).
+- Workflow `build-exe`: tag `v*` cria uma **Release em rascunho** com o exe anexado (`gh release create --draft`); a tag precisa ser igual a `VERSION` (D-19; P-33). O "Source code (zip)" que o GitHub anexa a toda Release é o download do código-fonte.
+- `.gitattributes`: `.bat` em CRLF (arquivo `.bat` com LF puro pode errar rótulos e `goto` no `cmd`). `build_exe.bat` passou a ser gravado em CRLF.
+- `VERSION = "1.2.0"` em `haylou_config.py`, mostrada no título do menu (a numeração é decisão do autor, A-08).
+- 2 testes (fluxo de build e Release; arquivos do repositório); testes: 79 (83 depois da tela de carregamento, acima).
+
+**Alterado** (vindo de B; cada item com teste offline, falta provar no Windows e no fone)
+- `winrt-*` fixados em `==3.2.1`, a versão validada no fone (V-04). Justificativa de dependência (RULES §3): evita que um venv novo pegue o 4.x sem teste; os 9 pacotes têm wheel de Windows 64 bits em Python 3.9 a 3.13 (V-19). Decisão provisória (D-18, A-02).
+- `STOP_WATCH_PS` só casa processo cujo último argumento é `watch`: o antigo casava a palavra em qualquer parte da linha de comando, inclusive no caminho da pasta, e podia matar o instalador (P-32).
+- Reinstalação copia o exe **antes** de apagar a pasta (4 tentativas): se a cópia falhar, a instalação antiga fica intacta. O `config.json` volta mesmo que algum arquivo velho fique preso (P-31).
+- Menu: 20 s de limite por operação (fone mudo não prende o menu em "Consultando"); teclas digitadas durante operação lenta são descartadas (P-17); redesenha ao redimensionar a janela sem tecla; o Esc na lista de categorias não mostra "Voltando..." (P-30).
+- `config.json` com BOM (gravado por editores do Windows) é lido, inclusive na varredura da reinstalação.
+- `.gitignore` limpo: saem `.build-venv/`, `.build-work/` e `dist/` (D-12); entram `*.exe`, `*.apk`, `smali*/`, `*.zip` e `*.py[cod]` (RULES §2).
+- Comentário do `STOP_WATCH_PS` corrigido: ele também encerra um `HaylouN55.exe watch` aberto à mão num console.
+
+**Revisão geral** (V-18 a V-20): `pyflakes` sem achados (só o import do `--selftest`, de propósito); nenhuma sintaxe acima do Python 3.9; fuzz do menu unificado sem exceção. Nenhum bug funcional novo achado; o que apareceu foi robustez do build (itens acima) e documentação desatualizada (esta entrega).
+
+**Removido**: as referências a `test_install.py` (A-01 fechada: o arquivo não existe mais).
+
+### 2026-12-12 (fim do caminho de instalação pelo código-fonte)
+**Removido** (D-16; A-07 fechada: autor usa só o `.exe`)
+- Instalação por cópia de arquivos a partir do código-fonte (`APP_FILES`, `_move_files`, `_is_repo`, `_run_installed`, `OBSOLETE_FILES`), a tarefa de logon com `pythonw` e o parâmetro `script` do atalho e do VBS. `py haylou-windows.py` agora só roda; `--install` nele aponta para o `.exe`.
+- `haylou_boot.py`: 648 para 570 linhas (já contando a reinstalação, que é nova). Menos que o estimado: a instalação por cópia era pequena; o venv de bootstrap ficou.
+
+**Alterado**
+- O teste `test_app_files_acompanha_os_arquivos_do_repo` virou `test_build_importa_todos_os_modulos_do_programa` (confere o `--hidden-import` de cada módulo no `build_exe.bat`). 10 testes do caminho antigo saíram e 4 entraram; testes: 64.
+
+### 2026-12-12 (ajustes pós-auditoria)
+**Alterado** (D-15; só offline, falta provar no fone e no Windows)
+- Comandos separados em `haylou_commands.py` (`haylou-windows.py` caiu de 540 para ~350 linhas); o menu usa o módulo direto. Arquivo novo em `APP_FILES` e no `--hidden-import`.
+- `input` e leitura de tecla em thread daemon (`run_daemon`): Ctrl+C com o prompt aberto não deve mais esperar um Enter (P-28).
+- `Session`: resposta tardia de um pedido que deu timeout é descartada pelo eco do SN; resposta sem eco continua aceita (P-15).
+- `watch` confere a conexão a cada 1 s, não 3 (P-29).
+- `build_exe.bat` grava `build\versoes-pip.txt` (`pip freeze`) para fixar os `winrt-*` (A-02).
+- 4 testes novos (resposta tardia, sem eco, `run_daemon` x2); testes: 72.
+
 ### 2026-12-12 (auditoria)
 **Corrigido** (cada um reproduzido antes; V-14 a V-16)
 - Parser: falso header com tamanho gigante travava a leitura e escondia o frame válido (`MAX_LENGTH` = 512).

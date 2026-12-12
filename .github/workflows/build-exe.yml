@@ -1,0 +1,20 @@
+name: build-exe
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/test_haylou.py
+      - run: scripts\build_exe.bat
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HaylouN55
+          path: dist/HaylouN55.exe

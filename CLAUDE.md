@@ -1,0 +1,22 @@
+# agHaylouWindows
+
+Controla o Haylou Flowbuds N55 (modelo interno T021) pelo PC com Windows 11, sem o app Android. Foco: ligar o modo jogo (baixa latência), que não persiste ao guardar o fone na case. Uso pessoal, Bluetooth clássico (RFCOMM), sem rede.
+
+## Leia nesta ordem antes de agir
+1. docs/RULES.md: regras para qualquer mudança
+2. docs/STATE.md: onde paramos, o que falta provar, próximos passos
+3. docs/ARCHITECTURE.md: módulos, dados, decisões (D-xx)
+
+## Consulte quando a tarefa pedir
+- docs/BUILD.md: instalar, rodar, gerar o .exe, testes
+- docs/SCIENCE.md e docs/SCIENCE-AUDIT.md: base técnica (protocolo) e o que foi verificado (V/X/P)
+- docs/CHANGELOG.md: histórico por data
+
+## Comandos
+- Testes offline: `py tests\test_haylou.py` (dublês; não provam nada no fone nem no Agendador, P-06, P-07)
+- Rodar: `py .\src\haylou-windows.py` (console), `... menu`, `... status`, `... watch`
+- Gerar o .exe: `.\scripts\build_exe.bat` (precisa de Python 3.9 a 3.13; ainda não executado, P-10)
+- `test_install.py` é obsoleto (A-01): não use como prova.
+
+## Ao terminar qualquer tarefa
+Siga a tabela de docs/RULES.md §6. Registre IDs; nunca invente número.

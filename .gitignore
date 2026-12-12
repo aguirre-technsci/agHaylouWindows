@@ -1,0 +1,4 @@
+.build-venv/
+.build-work/
+dist/
+__pycache__/

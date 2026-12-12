@@ -1,6 +1,7 @@
 """Bootstrap (Python + venv), instalação na primeira execução, tarefa de logon e desinstalação.
 Só biblioteca padrão: roda antes de o winrt existir."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -329,6 +330,40 @@ def _same_file(a: str, b: str) -> bool:
         return False
 
 
+STAMP_NAME = "instalado.json"  # versão e sha256 do exe instalado: o build compara em vez de reinstalar sempre
+
+
+def _sha(path: str):
+    data = _read_bytes(path)
+    return hashlib.sha256(data).hexdigest() if data is not None else None
+
+
+def _vtuple(v):
+    """"1.10.0" -> (1, 10, 0): compara número, não texto. None se não for uma versão."""
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return None
+
+
+def _read_stamp() -> dict:
+    try:
+        with open(os.path.join(C.APP_DIR, STAMP_NAME), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_stamp():
+    """Registra a versão e o hash DESTE .exe como o instalado (sem o registro, a versão fica 'desconhecida')."""
+    try:
+        _write_atomic(os.path.join(C.APP_DIR, STAMP_NAME),
+                      json.dumps({"version": C.VERSION, "sha256": _sha(sys.executable)}).encode("utf-8"))
+    except OSError:
+        pass
+
+
 def _copy_exe() -> bool:
     """Copia este .exe para a pasta do programa. Se o watch em segundo plano estiver rodando a
     cópia antiga, ele é encerrado antes (o Windows não deixa sobrescrever um .exe em uso) e, como o
@@ -352,6 +387,7 @@ def _copy_exe() -> bool:
     if not _same_file(sys.executable, dst):
         print("A cópia não conferiu com o original.")
         return False
+    _write_stamp()
     return True
 
 
@@ -504,13 +540,9 @@ def _write_atomic(path: str, data: bytes):
     os.replace(tmp, path)
 
 
-def reinstall() -> bool:
-    """Reinstalação limpa a partir DESTE .exe (o build chama no fim): guarda o config.json, copia o
-    exe novo, apaga o resto da pasta instalada, devolve o config.json e refaz o atalho. Se havia tarefa de logon,
-    ela é recriada (o watch.vbs some junto com a pasta). A configuração nunca fica só na pasta
-    apagada: a cópia de segurança em %TEMP% só é removida depois de conferida."""
-    app = os.path.normpath(C.APP_DIR)
-    exe = os.path.abspath(sys.executable)
+def _guard(app: str, exe: str) -> bool:
+    """Confere o que vale para toda reinstalação/atualização a partir de um .exe: ser o .exe, a pasta ser a
+    do programa, o exe estar fora dela (salvo em build\\) e haver console para perguntar."""
     if not FROZEN:
         print("--reinstall é do .exe (o build usa). Para o código-fonte: py haylou-windows.py --install")
         return False
@@ -525,7 +557,19 @@ def reinstall() -> bool:
         print("Este .exe está dentro da pasta instalada e seria apagado. Rode o exe novo, de fora dela.")
         return False
     if not interactive():
-        print("A reinstalação precisa de um console (ela pergunta antes de apagar).")
+        print("A reinstalação precisa de um console (ela pergunta antes de alterar).")
+        return False
+    return True
+
+
+def reinstall() -> bool:
+    """Reinstalação limpa a partir DESTE .exe (o build chama no fim): guarda o config.json, copia o
+    exe novo, apaga o resto da pasta instalada, devolve o config.json e refaz o atalho. Se havia tarefa de logon,
+    ela é recriada (o watch.vbs some junto com a pasta). A configuração nunca fica só na pasta
+    apagada: a cópia de segurança em %TEMP% só é removida depois de conferida."""
+    app = os.path.normpath(C.APP_DIR)
+    exe = os.path.abspath(sys.executable)
+    if not _guard(app, exe):
         return False
 
     print("Procurando o config.json...")
@@ -551,7 +595,7 @@ def reinstall() -> bool:
     if not _copy_exe():  # encerra o watch antigo e tenta algumas vezes
         shutil.rmtree(stage, ignore_errors=True)
         return False
-    erros = _wipe(app, KEEP_ON_WIPE | {EXE_NAME.lower()})
+    erros = _wipe(app, KEEP_ON_WIPE | {EXE_NAME.lower(), STAMP_NAME})
     if saved:  # a configuração volta mesmo que algum arquivo velho tenha ficado preso
         _write_atomic(C.config_path(), _read_bytes(saved))
         if _read_bytes(C.config_path()) != _read_bytes(saved):
@@ -569,3 +613,84 @@ def reinstall() -> bool:
     if had_task:
         print(f"  - tarefa de logon: {'recriada' if tarefa else 'NÃO consegui recriar (' + EXE_NAME + ' install-task)'}")
     return True
+
+
+# ---------------------------------------------------------------- atualização só da diferença (usada pelo build)
+def _fix_parts(app: str, dst: str, restart: bool) -> bool:
+    """Confere o que acompanha o programa e refaz só o que falta: atalho e watch.vbs da tarefa.
+    O config.json nunca é tocado (chave nova nasce com o padrão em load_config)."""
+    feito = []
+    lnk = ("$l=Join-Path ([Environment]::GetFolderPath('Desktop')) '" + SHORTCUT_NAME.replace("'", "''") + "';"
+           "if(-not (Test-Path -LiteralPath $l)){exit 3}")
+    if _powershell(lnk) != 0 and _create_shortcut(dst, app):
+        feito.append("atalho refeito")
+    if _powershell("if(-not (Get-ScheduledTask -TaskName '" + _q(TASK_NAME) + "' -ErrorAction SilentlyContinue)){exit 3}") == 0:
+        if not os.path.exists(os.path.join(app, VBS_NAME)):
+            if install_task():
+                feito.append("tarefa de logon refeita")
+        elif restart:  # o exe antigo foi encerrado na cópia: o watch volta com o novo
+            _powershell("Start-ScheduledTask -TaskName '" + _q(TASK_NAME) + "' -ErrorAction SilentlyContinue")
+            feito.append("watch reiniciado")
+    print("Pronto: " + (", ".join(feito) if feito else "o resto já estava em ordem (config.json, atalho e tarefa intactos)") + ".")
+    return True
+
+
+def _repair(app: str, dst: str) -> bool:
+    """Mesma versão: troca o exe só se ele não confere com o registro; recupera o config.json perdido;
+    refaz o que faltar."""
+    trocou = False
+    registro = _read_stamp().get("sha256")
+    if registro and _sha(dst) != registro:
+        print("O programa instalado não confere com o registro: troco pelo deste .exe.")
+        if not _copy_exe():
+            return False
+        trocou = True
+    if not os.path.exists(C.config_path()):
+        achado = find_config()
+        if achado:
+            shutil.copy2(achado, C.config_path())
+            print(f"config.json recuperado de {achado}")
+    return _fix_parts(app, dst, restart=trocou)
+
+
+def update_install(clean: bool = False) -> bool:
+    """`--reinstall` (o build chama): compara a versão instalada com a deste .exe e faz só o necessário.
+    Versão mais antiga: troca só o programa e confere atalho e tarefa (config.json, logs e build\\ ficam).
+    Mesma versão: pergunta se é para reparar. Nada instalado: instalação completa. `clean`: a limpa."""
+    if clean:
+        return reinstall()
+    app, exe = os.path.normpath(C.APP_DIR), os.path.abspath(sys.executable)
+    if not _guard(app, exe):
+        return False
+    dst = os.path.join(app, EXE_NAME)
+    if not os.path.exists(dst):
+        return reinstall()  # nada instalado: caminho completo (procura config antigo, faz o atalho)
+    antiga = _read_stamp().get("version")
+    a, b = _vtuple(antiga), _vtuple(C.VERSION)
+    igual = _sha(dst) == _sha(exe)
+    if igual:
+        if antiga != C.VERSION:
+            _write_stamp()  # instalação anterior ao registro de versões: adota
+        print(f"Instalada: versão {C.VERSION}, idêntica a este .exe.")
+    if igual or (a is not None and a == b):
+        if not igual:
+            print(f"Instalada: versão {antiga}, o mesmo número desta, mas o arquivo é outro (compilação nova).")
+        if _ask("Reparar a instalação (confere atalho, tarefa e o arquivo instalado)?", default=False):
+            return _repair(app, dst)
+        if igual:
+            print("Nada a fazer.")
+            return True
+        if not _ask("Trocar o programa instalado por esta compilação mesmo assim?", default=False):
+            print("Nada foi alterado.")
+            return True
+    else:
+        mais_nova = a is not None and b is not None and a > b
+        print(f"Instalada: {antiga or 'desconhecida (anterior ao registro de versões)'}. Esta: {C.VERSION}.")
+        pergunta = ("A instalada é mais nova. Voltar para esta versão mais antiga?" if mais_nova
+                    else "Atualizar? Troco só o programa; config.json, atalho e tarefa ficam.")
+        if not _ask(pergunta, default=not mais_nova):
+            print("Cancelado. Nada foi alterado.")
+            return False
+    if not _copy_exe():
+        return False
+    return _fix_parts(app, dst, restart=True)

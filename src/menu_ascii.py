@@ -17,6 +17,8 @@ MIN_COLS, MIN_LINES = 45, 14   # abaixo disso o quadro não cabe: pede para aume
 FRESH_SECONDS = 30.0  # valores lidos no carregamento valem por este tempo ao entrar numa categoria
 SPINNER = "|/-\\"      # indicador do carregamento (só ASCII)
 AUTO_TIMEOUT = 40.0  # ligar o modo jogo sozinho (até 3 tentativas) no carregamento
+OFFER_HINT = "Quando o fone estiver conectado, escolha Tentar novamente."
+OFFER = ["Tentar novamente", "Seguir sem o fone"]   # escolhas quando o fone está pareado mas desconectado
 OP_TIMEOUT = 20.0    # segundos esperando o fone numa operação do menu (fone mudo não trava o menu)
 
 CATEGORIES = [
@@ -111,13 +113,13 @@ def enable_vt() -> bool:
 
 
 def read_key() -> str:
-    """Devolve up, down, left, right, enter, esc, quit ou ''."""
+    """Devolve up, down, left, right, enter, esc, quit, retry ou ''."""
     import msvcrt
     c = msvcrt.getwch()
     if c in ("\x00", "\xe0"):
         return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(msvcrt.getwch(), "")
     return {"\r": "enter", "\x1b": "esc", "\x08": "left", "q": "quit", "\x03": "quit",
-            "w": "up", "s": "down", "a": "left", "d": "right"}.get(c, "")
+            "w": "up", "s": "down", "a": "left", "d": "right", "r": "retry"}.get(c, "")
 
 
 def peek_key() -> str:
@@ -186,6 +188,11 @@ class Menu:
         self.boot_info = (0, 0)   # (quadro do indicador, segundos decorridos)
         self.problem = ""         # última linha de erro ao falar com o fone
         self.loaded_at = 0.0      # quando os valores foram lidos pela última vez
+        self.offer = False        # True: fone pareado mas desconectado; oferece "Tentar novamente"
+        self.offer_i = 0          # 0 tentar novamente, 1 seguir sem o fone
+        self.want_offer = False   # uma tentativa acabou de falhar com o fone desconectado
+        self.auto_pending = False  # o auto-ligar ainda não deu certo: a nova tentativa também liga o modo jogo
+        self.auto_delay = 3.0
 
     # ------------------------------------------------------------ dados
     async def quiet(self, coro, timeout=OP_TIMEOUT):
@@ -205,6 +212,8 @@ class Menu:
             trace(f"erro em {getattr(coro, '__name__', 'operação')}: {type(e).__name__}: {e}")
             self.sess.close()
         self.link = "OK" if self.sess.sock is not None else "SEM ELO"
+        if self.link != "OK" and getattr(self.sess, "unplugged", False):
+            self.want_offer = True   # o Windows diz: pareado, mas desconectado (quem chamou abre a oferta)
         return result, buf.getvalue().strip()
 
     async def busy(self, coro, text="Consultando o fone...", timeout=OP_TIMEOUT):
@@ -399,6 +408,10 @@ class Menu:
             title = "CARREGANDO"
             rows = ["", f"   {SPINNER[frame % len(SPINNER)]} {self.step_text}", "",
                     f"   {secs} s    Q: seguir sem o fone"]
+        elif self.offer:
+            title, selected = "FONE DESCONECTADO", self.offer_i
+            for i, label in enumerate(OFFER):
+                rows.append(f" {'>' if i == self.offer_i else ' '} {label}")
         elif self.depth == 2:
             key = keys[self.item]
             title, selected = self.label(key), self.choice
@@ -426,7 +439,9 @@ class Menu:
         b = box(title.upper(), self.window(rows, selected, rows_n), right, rows_n)
         screen += [f"{x} {y}" for x, y in zip(a, b)]
         screen += box("", [" " + s for s in speech[:speech_h]], width - 2, speech_h)
-        screen.append(" Setas: mover/entrar/voltar   Enter: escolher   Esc: voltar   Q: sair"[:width])
+        foot = (" R: tentar de novo   Enter: escolher   Esc: seguir sem o fone   Q: sair" if self.offer
+                else " Setas: mover/entrar/voltar   Enter: escolher   Esc: voltar   Q: sair")
+        screen.append(foot[:width])
         return self.colorize(screen) if self.color else screen
 
     def paint(self, frame, cols: int, lines: int):
@@ -462,8 +477,8 @@ class Menu:
                 out.append(f"\x1b[38;5;245m{line}{RESET}")
             elif line[split:split + 2] in (" +", " |") and line[:1] == line[split - 1]:
                 # duas janelas lado a lado; só a que tem o foco acende o cursor
-                out.append(paint_window(line[:split], self.depth == 0) + " "
-                           + paint_window(line[split + 1:], self.depth > 0))
+                out.append(paint_window(line[:split], self.depth == 0 and not self.offer) + " "
+                           + paint_window(line[split + 1:], self.depth > 0 or self.offer))
             else:
                 out.append(paint_window(line, False))
         return out
@@ -479,6 +494,8 @@ class Menu:
         name, keys = CATEGORIES[self.cat]
         if key == "quit":
             return "quit"
+        if self.offer:
+            return await self.handle_offer(key)
         if key in ("up", "down"):
             step = -1 if key == "up" else 1
             if self.depth == 0:
@@ -510,6 +527,33 @@ class Menu:
         elif key in ("esc", "left") and self.depth > 0:
             self.depth -= 1
             self.message = "Enter ou seta para a direita para entrar." if self.depth == 0 else "Enter confirma, Esc volta."
+        return ""
+
+    def open_offer(self):
+        """Fone pareado mas desconectado: troca a janela da direita pela escolha entre tentar de novo
+        e seguir sem o fone (só depois de uma tentativa que falhou, nunca por conta própria)."""
+        if self.want_offer and self.link != "OK":
+            self.offer, self.offer_i = True, 0
+            if "Tentar novamente" not in self.message:
+                self.message = (self.message + "\n" if self.message else "") + OFFER_HINT
+        self.want_offer = False
+
+    async def retry(self):
+        """Repete a conexão e a leitura do menu, com a tela de carregamento (Q segue sem o fone)."""
+        self.offer = self.want_offer = False
+        await self.loading(self.startup(self.auto_pending, self.auto_delay))
+        if self.link != "OK" and self.want_offer:
+            self.message = self.no_link_message("Ainda sem conexão.")
+        self.open_offer()
+
+    async def handle_offer(self, key) -> str:
+        if key in ("up", "down", "left", "right"):
+            self.offer_i = 1 - self.offer_i
+        elif key == "retry" or (key == "enter" and self.offer_i == 0):
+            await self.retry()
+        elif key in ("enter", "esc"):
+            self.offer = False
+            self.message = "Segui sem o fone. Entre numa categoria ou use Status > Reconectar para tentar de novo."
         return ""
 
     async def run(self, auto=False, delay=3.0) -> str:
@@ -544,6 +588,7 @@ class Menu:
         """Texto de quando o fone não respondeu: o motivo que o programa viu e o que fazer. Curto, para
         caber na caixa de fala de um console baixo."""
         parts = [self.problem or "Sem elo com o fone.",
+                 OFFER_HINT if getattr(self.sess, "unplugged", False) else
                  "Conecte o fone ao Windows (fechado no app do celular) e entre numa categoria para tentar de novo."]
         return "\n".join(([before] if before else []) + parts)
 
@@ -559,6 +604,8 @@ class Menu:
             await asyncio.sleep(delay)
             self.step_text = "Ligando o modo jogo..."
             ok, printed = await self.quiet(app.ensure_game_mode(self.sess, True, attempts=3), AUTO_TIMEOUT)
+            if ok:
+                self.auto_pending = False
             auto_msg = ("Modo jogo ligado automaticamente." if ok
                         else "Não consegui ligar o modo jogo.")
             if not ok and self.sess.sock is None:
@@ -615,7 +662,9 @@ class Menu:
                   + (f"; {self.problem}" if self.problem and self.link != "OK" else ""))
 
     async def _loop(self, auto, delay) -> str:
+        self.auto_pending, self.auto_delay = auto, delay
         await self.loading(self.startup(auto, delay))
+        self.open_offer()
         while True:
             self.draw()
             key = await self._next_key()
@@ -625,5 +674,6 @@ class Menu:
             result = await self.handle(key)
             if result:
                 return result
+            self.open_offer()
             if time.monotonic() - started > 0.3:
                 self.flush()  # operação lenta: teclas acumuladas nela não valem (P-17)

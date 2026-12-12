@@ -135,6 +135,7 @@ class Session:
         self.stale = []  # SNs de pedidos que deram timeout: resposta tardia deles é descartada
         self.lock = asyncio.Lock()  # um comando por vez (o auto-ligar roda junto com o console)
         self.step = lambda text: None  # o menu troca isto para mostrar em que etapa da conexão está
+        self.unplugged = False  # a última tentativa achou o fone pareado mas desconectado (o menu oferece tentar de novo)
 
     def _require_connected(self):
         """Falha na hora se o Windows diz que o fone está desconectado: tentar abrir o canal com ele fora
@@ -145,6 +146,7 @@ class Session:
         except Exception:  # noqa: BLE001
             return
         if fora:
+            self.unplugged = True
             self.dev = None  # na próxima tentativa procura o dispositivo de novo
             raise NotConnected("O fone está pareado, mas desconectado do Windows. Tire-o da case ou ligue-o "
                                "e confira em Configurações > Bluetooth.")
@@ -152,6 +154,7 @@ class Session:
     async def ensure(self):
         if self.sock is not None:
             return
+        self.unplugged = False
         from winrt.windows.storage.streams import DataReader, DataWriter, InputStreamOptions
 
         if self.dev is None:

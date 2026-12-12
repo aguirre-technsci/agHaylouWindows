@@ -17,6 +17,7 @@ Uso:
     py haylou-windows.py --reset-venv # apaga o ambiente virtual e recria na próxima execução
     HaylouN55.exe --install           # (só o .exe) refaz o assistente: instalar, atalho, tarefa, menu
     HaylouN55.exe --uninstall         # remove tarefa, atalho e a pasta instalada (pergunta antes)
+    HaylouN55.exe --reinstall         # (só o .exe; o build chama) atualiza só a diferença; --clean: reinstalação limpa
     HaylouN55.exe install-task        # tarefa de logon que roda o watch SEM janela (via VBS)
     HaylouN55.exe remove-task         # remove essa tarefa e encerra o watch em segundo plano
 
@@ -321,8 +322,8 @@ def main():
     try:
         if "--uninstall" in sys.argv:  # antes de tudo: não cria venv só para apagá-lo
             sys.exit(0 if boot.uninstall() else 1)
-        if "--reinstall" in sys.argv:  # build: troca a pasta instalada por este .exe, guardando o config.json
-            sys.exit(0 if boot.reinstall() else 1)
+        if "--reinstall" in sys.argv:  # build: atualiza só a diferença (mesma versão: pergunta se repara); --clean: limpa
+            sys.exit(0 if boot.update_install("--clean" in sys.argv) else 1)
         boot.ensure_python()
         if "watch" not in sys.argv[1:]:  # roda oculto pela tarefa: nunca perguntar nada
             boot.first_run_setup("--install" in sys.argv)

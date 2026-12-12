@@ -32,7 +32,8 @@ HaylouN55.exe remove-task
 HaylouN55.exe --install                   # refaz o assistente (só o .exe)
 HaylouN55.exe --uninstall                 # remove tarefa, atalho e a pasta instalada
 py .\src\haylou-windows.py --reset-venv   # apaga o venv (ver RULES §4, P-16)
-HaylouN55.exe --reinstall                 # só no .exe (o build chama): troca a pasta instalada, mantendo o config.json
+HaylouN55.exe --reinstall                 # só no .exe (o build chama): compara a versão instalada e atualiza só a diferença (D-23)
+HaylouN55.exe --reinstall --clean         # reinstalação limpa: apaga a pasta (menos build), devolve o config.json (D-13)
 ```
 
 Auto-ligar do console: `config auto on`, `config delay <seg>`. Menu: `config menu on|off`. Flags de uma execução: `--auto`, `--no-auto`, `--menu`, `--no-menu`.
@@ -44,7 +45,8 @@ Auto-ligar do console: `config auto on`, `config delay <seg>`. Menu: `config men
 .\scripts\build_exe.bat noinstall     # só gera e roda --selftest; não mexe na instalação
 ```
 
-- Fim do build (`--reinstall`, D-13; não executado no Windows, P-25): procura o `config.json` no lugar esperado e, se não achar, varre as subpastas de `%LOCALAPPDATA%` (só vale arquivo com as chaves do programa; prefere caminho com `haylou`, depois o mais recente) e guarda uma cópia em `%TEMP%`; pergunta `[S/n]`; encerra o `watch`; apaga a pasta instalada **menos `build\`** (o exe novo roda de lá e o venv poupa um `pip install`); copia o exe, devolve o `config.json`, confere, refaz o atalho e, se havia tarefa de logon, recria (o `watch.vbs` sai junto). Falha ao apagar: para e diz onde ficou o `config.json`. Em CI (variável `CI`) ou com `noinstall` o build só gera o exe.
+- Fim do build (`--reinstall`, D-23; não executado no Windows, P-37): lê `instalado.json` (versão e hash do exe instalado). **Versão mais antiga** (ou sem registro): pergunta `[S/n]`, encerra o `watch`, troca só o exe e confere atalho e tarefa, refazendo só o que faltar; `config.json`, logs e `build\` não são tocados. **Mesma versão:** pergunta `[s/N]` "Reparar a instalação?" (confere o exe contra o registro, recupera o `config.json` perdido, refaz atalho e tarefa que faltarem); se não, pergunta se troca o exe mesmo assim. **Nada instalado:** instalação completa, como abaixo. Para subir a versão e ver a pergunta de atualização, mude `VERSION` em `src/haylou_config.py`.
+- Reinstalação limpa (`--reinstall --clean`, D-13; não executado no Windows, P-25): procura o `config.json` no lugar esperado e, se não achar, varre as subpastas de `%LOCALAPPDATA%` (só vale arquivo com as chaves do programa; prefere caminho com `haylou`, depois o mais recente) e guarda uma cópia em `%TEMP%`; pergunta `[S/n]`; encerra o `watch`; apaga a pasta instalada **menos `build\`** (o exe novo roda de lá e o venv poupa um `pip install`); copia o exe, devolve o `config.json`, confere, refaz o atalho e, se havia tarefa de logon, recria (o `watch.vbs` sai junto). Falha ao apagar: para e diz onde ficou o `config.json`. Em CI (variável `CI`) ou com `noinstall` o build só gera o exe.
 - `build\versoes-pip.txt`: `pip freeze` do venv de build, para fixar os `winrt-*` no `requirements.txt` (A-02).
 - Saída: `%LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe`. Venv, caches, `work` e `.spec` também ficam em `build\`; nada é gravado no repositório (D-12).
 - Um venv de build quebrado (`pip --version` falha) é apagado e recriado.
@@ -63,6 +65,8 @@ Auto-ligar do console: `config auto on`, `config delay <seg>`. Menu: `config men
 4. Em Releases, abrir o rascunho, revisar as notas geradas e publicar. Nada é publicado sozinho.
 
 ## 5. Atualizar
+
+O `build_exe.bat` já faz isso no fim (§4, D-23): versão mais antiga, troca só o exe; mesma versão, pergunta se repara.
 
 Rodar uma cópia diferente de fora da pasta instalada pergunta "versão diferente, atualizar?". Se o `watch` em segundo plano estiver usando o exe instalado, ele é encerrado antes da cópia e a tarefa é reiniciada (P-09, P-11).
 
@@ -93,5 +97,6 @@ Nada do fone, do `wscript` com UTF-16, do Agendador, do atalho, da desinstalaç�
 | `--reinstall`: "Não consegui apagar ..." | arquivo em uso (console aberto na pasta, antivírus) | fechar o programa e rodar `HaylouN55.exe --reinstall` de novo; o `config.json` fica em `%TEMP%\haylou-reinstall-*` |
 | Menu "Janela pequena" | console menor que 45x14 | aumentar a janela |
 | Menu lento ou "Sem elo" sem explicação | não se sabe em que etapa demorou | abrir `%LOCALAPPDATA%\haylou-windows\app.log` (etapas com segundos, motivo do erro); o `watch` grava em `watch.log` |
+| Menu "FONE DESCONECTADO" | o Windows vê o fone pareado, mas fora da conexão (na case, desligado ou longe) | tirar da case ou ligar o fone e escolher "Tentar novamente" (`R`) |
 | Menu "Tempo esgotado: o fone não respondeu" | fone desligado, fora do alcance ou preso ao celular | conferir o pareamento e fechar o app do celular |
 | Workflow falha em "A tag tem de ser igual a VERSION" | tag `v1.2.1` com `VERSION = "1.2.0"` (ou o contrário) | ajustar um dos dois e criar a tag de novo |

@@ -4,6 +4,23 @@ Formato: Keep a Changelog, em pt-BR. Datas ISO. Decisões em ARCHITECTURE §10; 
 
 ## [Não lançado]
 
+### 2026-12-12 (app Android x Windows: o que falta)
+**Documentado** (sem mudança de código; leitura do smali v1.5.8, nada enviado ao fone)
+- SCIENCE §8: valores do EQ por atributo e por configuração, formato da curva `0xD1`, ids das configurações estendidas, máscaras de leitura que o Windows não usa. SCIENCE-AUDIT: P-38 a P-41. STATE: A-10 e passo 7.
+
+### 2026-12-12 (o build compara a versão instalada e atualiza só a diferença)
+**Alterado** (D-23; offline com dublês, não executado no Windows, P-37)
+- `HaylouN55.exe --reinstall` (o fim do `build_exe.bat`) não apaga mais a pasta toda: lê `instalado.json` (versão e hash do exe instalado, novo, gravado a cada cópia do exe) e compara com o `VERSION` do exe novo. Mais antiga ou sem registro: troca só o exe, confere atalho e tarefa e refaz só o que faltar; `config.json`, logs e `build\` ficam. Mesma versão: pergunta se é para reparar (exe que não confere com o registro, `config.json` perdido, atalho, `watch.vbs`). Instalada mais nova: pergunta com padrão não. Nada instalado: instalação completa.
+- A reinstalação limpa de antes continua em `HaylouN55.exe --reinstall --clean`; o registro de versão sobrevive a ela.
+- Refatoração sem mudar comportamento: as checagens iniciais do `reinstall` viraram `_guard`, usada também pela atualização.
+- 16 testes novos, 2 ajustados; suíte: 112 (Linux). `VERSION` não foi alterada (A-09).
+
+### 2026-12-12 (tentar novamente com o fone pareado mas desconectado)
+**Adicionado** (D-22; offline, não verificado no Windows nem no fone)
+- Quando a conexão falha e o Windows diz que o fone está pareado mas desconectado, o menu mostra a janela "FONE DESCONECTADO" com "Tentar novamente" e "Seguir sem o fone". Enter escolhe, setas alternam, `R` tenta de novo, `Esc` segue sem o fone, `Q` sai. Se continuar fora, avisa "Ainda sem conexão." e oferece de novo; conectando, o menu abre normal.
+- `Session.unplugged` (nova) marca esse caso; os outros erros de elo (não pareado, fone mudo) não abrem a oferta.
+- 6 testes; testes: 96.
+
 ### 2026-12-12 (depois dos logs do autor, fone na case)
 **Corrigido** (`watch.log` e `app.log` do Windows do autor, V-21)
 - Com o fone desconectado o auto-ligar ainda fazia 3 tentativas com 3 s de espera (9 s). Agora `NotConnected` (fone fora da conexão) encerra `ensure_game_mode` na primeira tentativa, sem esperar.

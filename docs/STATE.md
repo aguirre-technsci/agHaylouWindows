@@ -19,7 +19,7 @@ Versão 1.2.0 (A-08), união de duas linhas do projeto (D-17): a base é a que s
 | 7 | Atalho (do `.exe`) | `haylou_boot.py` | 🟨 | P-05, P-09 |
 | 8 | Tarefa de logon (VBS) | `haylou_boot.py` | 🟨 | P-06, P-07, P-32 |
 | 9 | Desinstalação | `haylou_boot.py` | 🟨 | P-08 |
-| 10 | Modo `.exe`, assistente e reinstalação | `haylou_boot.py`, `scripts/build_exe.bat` | 🟨 | build: V-11; assistente: V-12; P-12; V-13 a reexecutar; `--reinstall`: P-25, P-31 |
+| 10 | Modo `.exe`, assistente e reinstalação | `haylou_boot.py`, `scripts/build_exe.bat` | 🟨 | build: V-11; assistente: V-12; P-12; V-13 a reexecutar; `--reinstall`: P-25, P-31; por versão (D-23): P-37 |
 | 11 | Robustez (parser, SN, reset-venv) | vários | 🟨 | P-14 e P-16 resolvidas (V-14, V-15); abertas: P-15, P-18, P-19 |
 | 12 | Build sem instalar e Release em rascunho | `scripts/build_exe.bat`, `.github/workflows/build-exe.yml` | ⬜ | só texto e teste offline: P-33, P-34 |
 
@@ -35,6 +35,7 @@ Versão 1.2.0 (A-08), união de duas linhas do projeto (D-17): a base é a que s
 4. Gerar o exe de novo, atualizar a instalação e conferir o `watch.log` (V-13, P-02).
 5. Decidir A-03, A-04 e A-05 antes do primeiro push.
 6. Se um dia convier: provar o venv novo em Python 3.12 ou 3.13 no fone e reavaliar o pin (P-13, A-02).
+7. Criador de perfil de som (EQ): travado na escala do ganho da curva `0xD1` (P-38, A-10). SCIENCE §8 tem o que o app faz e o Windows não.
 
 ## Decisões em aberto (dono)
 
@@ -46,12 +47,16 @@ Versão 1.2.0 (A-08), união de duas linhas do projeto (D-17): a base é a que s
 | A-05 | O padrão "menu: sim" do assistente do `.exe` (D-08) deve virar o padrão global (D-01)? | depois de P-04 |
 | A-07 | Decidida: só o `.exe` (D-16). Falta decidir se o venv de bootstrap também sai (~90 linhas) | depois de P-25 e P-26 |
 | A-08 | Confirmar `VERSION = 1.2.0` (assumida) e a Release em rascunho (D-19) | antes da primeira tag |
+| A-09 | A atualização por versão (D-23) só pergunta "atualizar" se `VERSION` subir; com o mesmo número pergunta "reparar". Subir para 1.3.0 agora e subir a cada mudança a instalar? | antes de rodar o build com a mudança |
+| A-10 | Criador de perfil de som: construir já em modo experimental (envio só com confirmação, teto de ganho pequeno, `dry` primeiro) ou antes medir a escala do ganho no fone (P-38)? | antes de escrever o criador |
 
 Fechadas: A-01 (`test_install.py` removido, 2026-12-12).
 
 ## Checklist manual (só com o fone, no Windows real ou no GitHub)
 
-- [ ] `build_exe.bat` com instalação existente: `config.json` igual, atalho atualizado, pasta sem sobras (P-25)
+- [ ] `build_exe.bat` com versão antiga instalada (`VERSION` subida): troca só o exe, `config.json`/logs/`venv` intactos, `watch` volta (P-37)
+- [ ] `build_exe.bat` com a mesma versão: pergunta "Reparar?"; `n` + `n` não altera nada (P-37)
+- [ ] `HaylouN55.exe --reinstall --clean`: `config.json` igual, atalho atualizado, pasta sem sobras (P-25)
 - [ ] `build_exe.bat` com o `config.json` fora do lugar (subpasta de `%LOCALAPPDATA%`) (P-25)
 - [ ] `build_exe.bat` com o `watch` rodando: a cópia do exe passa e o `watch` antigo sai (P-31, P-32)
 - [ ] `build_exe.bat noinstall`: gera o exe e não pergunta nada (P-34)
@@ -61,6 +66,7 @@ Fechadas: A-01 (`test_install.py` removido, 2026-12-12).
 - [x] Fone na case: o menu termina o carregamento em poucos segundos com "desconectado do Windows" (V-21)
 - [ ] Fone conectado: `status` e o menu continuam funcionando, sem recusar o fone (P-36)
 - [ ] Menu: tela de carregamento com o fone conectado (etapas, segundos) e com ele desconectado ("Sem elo" com o motivo); `Q` no carregamento segue sem o fone (P-35)
+- [ ] Fone na case: menu mostra "FONE DESCONECTADO"; tirar da case e `R` conecta; "Seguir sem o fone" e `Esc` funcionam (D-22)
 - [ ] Menu com o fone desligado ou fora do alcance: "Tempo esgotado" em cerca de 20 s e o menu continua (P-30)
 - [ ] Menu: teclas apertadas durante uma consulta lenta não viram a próxima escolha (P-17)
 - [ ] `gamemode off` no console e conferir de ouvido (P-01)

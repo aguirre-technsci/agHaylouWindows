@@ -52,8 +52,9 @@ Fluxo de uma execução: `main()` → (`--selftest` e `--uninstall` saem antes d
 
 ## 5. Dados e estado
 
-- **Pasta instalada:** `%LOCALAPPDATA%\haylou-windows` (`APP_DIR`): cópias dos arquivos (ou `HaylouN55.exe`), `venv/` (só na versão Python), `config.json`, `watch.log` (+ `.old`), `app.log` (+ `.old`, diagnóstico do menu e do console, D-21), `watch.lock`, `watch.vbs`, `build/` (só em quem gera o `.exe`: `venv/`, `work/`, `dist/`, `pip-cache/`, `pyinstaller/`).
+- **Pasta instalada:** `%LOCALAPPDATA%\haylou-windows` (`APP_DIR`): cópias dos arquivos (ou `HaylouN55.exe`), `venv/` (só na versão Python), `config.json`, `instalado.json` (versão e hash do exe instalado, D-23), `watch.log` (+ `.old`), `app.log` (+ `.old`, diagnóstico do menu e do console, D-21), `watch.lock`, `watch.vbs`, `build/` (só em quem gera o `.exe`: `venv/`, `work/`, `dist/`, `pip-cache/`, `pyinstaller/`).
 - **`config.json`:** `auto_on` (bool, padrão `false`), `auto_on_delay` (0 a 60 s, padrão 3.0), `menu` (bool, padrão `false`), `setup` (`""`, `"done"`, `"declined"`). Valor ausente ou inválido cai no padrão. Lido também com BOM (editores do Windows gravam). Gravação atômica.
+- **`instalado.json`:** `version` (o `VERSION` do exe copiado) e `sha256` (hash dele). Gravado a cada cópia do exe; o `--reinstall` compara com ele (D-23). Sem ele a versão instalada é "desconhecida" e vale a comparação de bytes.
 - **Tarefa do Agendador:** `Haylou N55 Modo Jogo`, no logon, só para o usuário; `wscript.exe //B watch.vbs` → processo do programa com janela oculta (D-05).
 - **Atalho:** `Haylou N55.lnk` na Área de Trabalho.
 - **Instância única do `watch`:** trava de arquivo (`msvcrt`).
@@ -73,13 +74,14 @@ Ver BUILD §3 e a ajuda do programa (`help`). Os comandos além do modo jogo (AN
 | Cópia da instalação não confere | não apaga os originais, não marca `setup` |
 | Pasta com nome errado no `--uninstall` | recusa |
 | Atalho falha | avisa, marca `setup: done` mesmo assim, ensina o `--install` |
-| `--reinstall` não apaga algo | para antes de copiar; o `config.json` fica em `%TEMP%\haylou-reinstall-*` |
+| `--reinstall --clean` não apaga algo | para antes de copiar; o `config.json` fica em `%TEMP%\haylou-reinstall-*` |
 | `--reinstall` sem `config.json` em lugar nenhum | segue; o assistente roda na próxima abertura |
+| `--reinstall` (por versão): a cópia do exe falha | para; nada mais é alterado (o `config.json` nem é tocado) |
 | Console menor que 45x14 | o menu mostra só "Janela pequena" |
 | Fone mudo no menu | cada operação desiste em 20 s ("Tempo esgotado"), fecha a conexão e o menu segue (P-30) |
 | Cópia do exe falha na reinstalação | tenta 4 vezes; se não der, nada foi apagado (D-17, P-31) |
 | Fone desconectado do Windows (`connection_status`) | `Session.ensure` falha na hora com a explicação, sem tentar abrir o canal (P-36) |
-| Menu sem elo com o fone (desconectado, não pareado, mudo) | tela de carregamento termina em "Sem elo com o fone." com o motivo; entrar numa categoria tenta de novo (D-20) |
+| Menu sem elo com o fone (desconectado, não pareado, mudo) | tela de carregamento termina em "Sem elo com o fone." com o motivo; entrar numa categoria tenta de novo (D-20); se for pareado mas desconectado, oferece "Tentar novamente" (D-22) |
 | Tag da Release diferente de `VERSION` | o workflow falha antes de gerar o exe (D-19) |
 
 ## 8. Parte isolada de maior risco: comandos que alteram o fone
@@ -117,6 +119,8 @@ Estratégia em RULES §5 e BUILD §8: `test_haylou.py` offline, com dublês; che
 | D-19 | Release em **rascunho**: tag `v*` (igual a `VERSION`) roda os testes, gera o exe com `build_exe.bat noinstall` e cria a Release em rascunho com o exe; quem publica é o autor. O código-fonte é o "Source code (zip)" que o GitHub já anexa. O workflow tem só a permissão `contents: write`. `.bat` em CRLF via `.gitattributes` | publicar é irreversível (RULES §4): o autor confere antes. Nunca executado (P-33) | esta sessão (2026-12-12) |
 | D-20 | O menu abre numa tela de carregamento (indicador, etapa, segundos, `Q` segue sem o fone) que conecta, liga o modo jogo (se `auto`) e lê todas as opções de uma vez; a `Session` avisa a etapa por `step`. Valores lidos valem 30 s ao entrar numa categoria. Sem elo, o menu mostra o motivo em vez de "Bem-vindo" | no console do autor o menu parecia travado com o fone desconectado e demorava a abrir; a espera passa a ser visível e curta de abandonar | esta sessão (2026-12-12) |
 | D-21 | `app.log` separado do `watch.log`: `trace()` só grava em arquivo (o log do `watch` imprime e grava). Registra etapas com tempo, erros, timeouts e alterações no fone; rotação em 200 KB. Sem telemetria (RULES §2) | o menu lento não deixava rastro; imprimir no meio do menu estragaria o quadro | esta sessão (2026-12-12) |
+| D-22 | Fone pareado mas desconectado (`Session.unplugged`, marcada por `_require_connected`): depois da tentativa que falhou, o menu troca a janela da direita por "Tentar novamente" / "Seguir sem o fone" (Enter, setas, `R`, `Esc`). Tentar de novo refaz o carregamento inteiro (com o auto-ligar, se ele ainda não deu certo) e mostra "Ainda sem conexão." se continuar fora. Outras falhas (não pareado, mudo) seguem com a dica antiga | antes a única saída era lembrar de entrar numa categoria ou usar Status > Reconectar | pedido do autor (2026-12-12) |
+| D-23 | `HaylouN55.exe --reinstall` (o build chama) compara a versão instalada com o `VERSION` deste exe, lida de `instalado.json` (versão + sha256, gravado a cada cópia do exe; sem ele a versão é "desconhecida" e conta como antiga). **Mais antiga ou desconhecida:** pergunta `[S/n]` e troca só o exe; confere atalho e tarefa (refaz só o que faltar; reinicia o `watch` se havia tarefa); `config.json`, logs e `build\` nem são tocados. **Mesma versão:** pergunta `[s/N]` "Reparar?" (troca o exe só se não confere com o registro; recupera o `config.json` perdido; refaz atalho e `watch.vbs`) e, se não, `[s/N]` "Trocar mesmo assim?"; exe idêntico: "Nada a fazer". **Instalada mais nova:** pergunta com padrão não. **Nada instalado:** instalação completa (D-13). `--reinstall --clean` mantém a reinstalação limpa de D-13. Versões comparam por número (`1.10.0` > `1.9.0`) | o build perdia tempo refazendo o que já estava certo. Só há um arquivo de programa, então "só a diferença" = o exe mais a conferência do que o acompanha. O PyInstaller não gera o mesmo arquivo duas vezes, então o que decide é o número: **`VERSION` tem de subir** a cada mudança que o autor quer instalada sem a pergunta de "mesma versão" (A-09). Não executado no Windows (P-37) | pedido do autor, esta sessão (2026-12-12) |
 
 ## 11. Fora de escopo
 

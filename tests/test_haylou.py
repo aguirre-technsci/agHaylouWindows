@@ -498,7 +498,7 @@ class ReinstalacaoLimpa(Base):
     def test_apaga_tudo_menos_build_e_devolve_o_config(self):
         self.instalado(); antes = rd(os.path.join(self.app, "config.json"))
         self.assertTrue(self.roda())
-        self.assertEqual(self.conteudo(), ["HaylouN55.exe", "build", "config.json", "watch.vbs"])  # vbs: da tarefa recriada
+        self.assertEqual(self.conteudo(), ["HaylouN55.exe", "build", "config.json", "instalado.json", "watch.vbs"])  # vbs: da tarefa recriada; instalado.json: versão (sobrevive à limpeza)
         self.assertEqual(rd(os.path.join(self.app, "config.json")), antes)
         self.assertEqual(rd(os.path.join(self.app, "HaylouN55.exe")), b"MZ-exe-novo")
         self.assertTrue(os.path.exists(os.path.join(self.app, "build", "dist", "HaylouN55.exe")))
@@ -607,13 +607,165 @@ class ReinstalacaoLimpa(Base):
         self.assertEqual(self.conteudo(), antes)
 
     def test_main_trata_reinstall_antes_do_assistente(self):
-        e, visto = self.entry, []
-        with mock.patch.object(sys, "argv", [self.exe, "--reinstall"]), \
-             mock.patch.object(e.boot, "reinstall", lambda: visto.append("reinstall") or True), \
-             mock.patch.object(e.boot, "first_run_setup", side_effect=AssertionError("abriu o assistente")):
-            with self.assertRaises(SystemExit) as cm:
-                e.main()
-        self.assertEqual((visto, cm.exception.code), (["reinstall"], 0))
+        e = self.entry
+        for argv, limpa in (([self.exe, "--reinstall"], False), ([self.exe, "--reinstall", "--clean"], True)):
+            visto = []
+            with mock.patch.object(sys, "argv", argv), \
+                 mock.patch.object(e.boot, "update_install", lambda clean=False: visto.append(clean) or True), \
+                 mock.patch.object(e.boot, "first_run_setup", side_effect=AssertionError("abriu o assistente")):
+                with self.assertRaises(SystemExit) as cm:
+                    e.main()
+            self.assertEqual((visto, cm.exception.code), ([limpa], 0))
+
+
+class AtualizacaoPorVersao(Base):
+    """`HaylouN55.exe --reinstall` (o build chama): compara a versão instalada com a deste .exe e faz
+    só a diferença; mesma versão pergunta se é para reparar. `--clean` é a reinstalação limpa."""
+    CFG = {"auto_on": True, "auto_on_delay": 7.0, "menu": True, "setup": "done"}
+
+    def setUp(self):
+        super().setUp()
+        self.exe = os.path.join(self.here, self.boot.EXE_NAME)
+        wr(self.exe, b"MZ-exe-novo")
+        for p in (mock.patch.object(self.boot, "FROZEN", True), mock.patch.object(sys, "executable", self.exe),
+                  mock.patch.object(self.boot, "interactive", lambda: True)):
+            p.start(); self.addCleanup(p.stop)
+        self.dst = os.path.join(self.app, self.boot.EXE_NAME)
+
+    def instalado(self, versao="1.0.0", exe=b"MZ-exe-velho", stamp=True, sha=None, vbs=True):
+        os.makedirs(os.path.join(self.app, "venv"))
+        wr(os.path.join(self.app, "venv", "lixo.txt"), "x")
+        wr(os.path.join(self.app, "watch.log"), "log")
+        wr(os.path.join(self.app, "config.json"), json.dumps(self.CFG))
+        wr(self.dst, exe)
+        if vbs:
+            wr(os.path.join(self.app, "watch.vbs"), "vbs")
+        if stamp:
+            sha = sha or __import__("hashlib").sha256(exe).hexdigest()
+            wr(os.path.join(self.app, "instalado.json"), json.dumps({"version": versao, "sha256": sha}))
+
+    def roda(self, *resp, clean=False, atalho=True, task=True):
+        b, it, self.perguntas, self.saida = self.boot, iter(resp), [], io.StringIO()
+        def fake_ps(script):
+            self.ps.append(base64.b64encode(script.encode("utf-16-le")))
+            if "Test-Path" in script: return 0 if atalho else 3
+            if "Get-ScheduledTask" in script: return 0 if task else 3
+            return 0
+        def fake_input(q=""):
+            self.perguntas.append(q); return next(it, "")
+        with mock.patch.object(b, "_powershell", fake_ps), mock.patch("builtins.input", fake_input), \
+             contextlib.redirect_stdout(self.saida):
+            return b.update_install(clean)
+
+    def scripts(self):
+        return " ".join(self.ps_text(i) for i in range(len(self.ps)))
+
+    def estado(self):
+        return sorted(os.listdir(self.app)), rd(self.dst), rd(os.path.join(self.app, "config.json"))
+
+    def test_versao_antiga_troca_so_o_exe_e_deixa_o_resto(self):
+        self.instalado("1.0.0"); lixo = rd(os.path.join(self.app, "venv", "lixo.txt"))
+        self.assertTrue(self.roda("s"))
+        self.assertEqual(rd(self.dst), b"MZ-exe-novo")
+        self.assertEqual(rd(os.path.join(self.app, "venv", "lixo.txt")), lixo)           # nada foi apagado
+        self.assertEqual(self.cfg(), self.CFG)
+        self.assertEqual(json.loads(rd(os.path.join(self.app, "instalado.json"), "r"))["version"], self.C.VERSION)
+        s = self.scripts()
+        self.assertNotIn("CreateShortcut", s); self.assertNotIn("Register-ScheduledTask", s)   # atalho e tarefa já estavam
+        self.assertIn("Start-ScheduledTask", s)                                                # watch volta com o exe novo
+        self.assertEqual(len(self.perguntas), 1)
+
+    def test_sem_registro_de_versao_conta_como_antiga(self):
+        self.instalado(stamp=False)
+        self.assertTrue(self.roda("s"))
+        self.assertIn("desconhecida", self.saida.getvalue())
+        self.assertEqual(rd(self.dst), b"MZ-exe-novo")
+
+    def test_versao_compara_numeros_e_nao_texto(self):
+        self.instalado("1.9.0")
+        with mock.patch.object(self.C, "VERSION", "1.10.0"):
+            self.assertTrue(self.roda(""))                    # Enter: 1.9.0 -> 1.10.0 é atualização (padrão sim)
+        self.assertEqual(rd(self.dst), b"MZ-exe-novo")
+
+    def test_cancelar_nao_altera_nada(self):
+        self.instalado(); antes = self.estado()
+        self.assertFalse(self.roda("n"))
+        self.assertEqual(self.estado(), antes)
+
+    def test_instalada_mais_nova_pergunta_e_o_padrao_e_nao(self):
+        self.instalado("9.0.0"); antes = self.estado()
+        self.assertFalse(self.roda(""))
+        self.assertEqual(self.estado(), antes)
+        self.assertIn("mais antiga", self.perguntas[0])
+
+    def test_atualizar_refaz_o_atalho_e_a_tarefa_que_faltam(self):
+        self.instalado(vbs=False)
+        self.assertTrue(self.roda("s", atalho=False))
+        s = self.scripts()
+        self.assertIn("CreateShortcut", s); self.assertIn("Register-ScheduledTask", s)
+
+    def test_atualizar_sem_tarefa_nao_cria_tarefa(self):
+        self.instalado(vbs=False)
+        self.assertTrue(self.roda("s", task=False))
+        self.assertNotIn("Register-ScheduledTask", self.scripts())
+
+    def test_mesma_versao_recusar_tudo_nao_mexe_em_nada(self):
+        self.instalado(self.C.VERSION); antes = self.estado()
+        self.assertTrue(self.roda("n", "n"))
+        self.assertEqual(self.estado(), antes); self.assertEqual(self.ps, [])
+        self.assertIn("Reparar", self.perguntas[0])
+
+    def test_mesma_versao_trocar_mesmo_assim(self):
+        self.instalado(self.C.VERSION)
+        self.assertTrue(self.roda("n", "s"))
+        self.assertEqual(rd(self.dst), b"MZ-exe-novo")
+
+    def test_reparar_refaz_so_o_que_falta_e_mantem_o_exe_integro(self):
+        self.instalado(self.C.VERSION, vbs=False)
+        self.assertTrue(self.roda("s", atalho=False))
+        self.assertEqual(rd(self.dst), b"MZ-exe-velho")        # o exe confere com o registro: fica
+        s = self.scripts()
+        self.assertIn("CreateShortcut", s); self.assertIn("Register-ScheduledTask", s)
+        self.assertNotIn("Start-ScheduledTask -TaskName 'Haylou N55 Modo Jogo' -ErrorAction", s)  # sem troca de exe, sem reiniciar
+
+    def test_reparar_troca_o_exe_que_nao_confere_com_o_registro(self):
+        self.instalado(self.C.VERSION, sha="0" * 64)           # arquivo alterado ou corrompido
+        self.assertTrue(self.roda("s"))
+        self.assertEqual(rd(self.dst), b"MZ-exe-novo")
+
+    def test_reparar_recupera_o_config_perdido(self):
+        self.instalado(self.C.VERSION); os.remove(os.path.join(self.app, "config.json"))
+        wr(os.path.join(self.tmp, "Local", "haylou-velho.json"), "{}")        # lixo que não é config
+        os.makedirs(os.path.join(self.tmp, "Local", "Antigo", "haylou"))
+        wr(os.path.join(self.tmp, "Local", "Antigo", "haylou", "config.json"), json.dumps(self.CFG))
+        self.assertTrue(self.roda("s"))
+        self.assertEqual(self.cfg(), self.CFG)
+
+    def test_arquivo_identico_diz_nada_a_fazer_e_adota_o_registro(self):
+        self.instalado(stamp=False, exe=b"MZ-exe-novo")
+        self.assertTrue(self.roda("n"))
+        self.assertIn("idêntica", self.saida.getvalue()); self.assertEqual(self.ps, [])
+        self.assertEqual(len(self.perguntas), 1)
+        self.assertEqual(json.loads(rd(os.path.join(self.app, "instalado.json"), "r"))["version"], self.C.VERSION)
+
+    def test_nada_instalado_cai_na_instalacao_completa(self):
+        self.assertTrue(self.roda("s"))
+        self.assertEqual(rd(self.dst), b"MZ-exe-novo")
+        self.assertTrue(os.path.exists(os.path.join(self.app, "instalado.json")))
+
+    def test_clean_chama_a_reinstalacao_limpa(self):
+        visto = []
+        with mock.patch.object(self.boot, "reinstall", lambda: visto.append(1) or True):
+            self.assertTrue(self.roda(clean=True))
+        self.assertEqual(visto, [1])
+
+    def test_sem_console_ou_fora_do_exe_nao_faz_nada(self):
+        self.instalado(); antes = self.estado()
+        with mock.patch.object(self.boot, "interactive", lambda: False):
+            self.assertFalse(self.roda("s"))
+        with mock.patch.object(self.boot, "FROZEN", False):
+            self.assertFalse(self.roda("s"))
+        self.assertEqual(self.estado(), antes)
 
 
 class Auditoria(Base):
@@ -926,6 +1078,96 @@ class PortadosDeB(Base):
             self.assertIn("desconectado do Windows", quadro, lines)       # o motivo não fica escondido
             self.assertIn("tentar de novo", quadro, lines)
             self.assertLessEqual(len(m.render(78, lines)), lines)
+
+    def _pareado_mas_fora(self):
+        """Menu com um fone que o Windows diz estar pareado mas desconectado; `fone.conectado = True` o liga."""
+        import types
+        ma, out = self._ma(), io.StringIO()
+        fone = types.SimpleNamespace(sock=None, unplugged=True, conectado=False, step=lambda t: None)
+        fone.close = lambda: setattr(fone, "sock", None)
+
+        async def read_config(sess, cfg_id):
+            if not sess.conectado:
+                raise RuntimeError("O fone está pareado, mas desconectado do Windows. Tire-o da case ou ligue-o.")
+            sess.sock, sess.unplugged = object(), False
+            return None
+        app = types.SimpleNamespace(
+            ATTRS={}, CFG_ANC_LEVEL=1, CFG_SLEEP=2, CFG_GESTURE=3, ANC_LEVELS={}, ONOFF={}, TAPS={}, GESTURES={},
+            name_of=lambda table, v: str(v), read_config=read_config,
+            load_config=lambda: {"auto_on": False, "auto_on_delay": 3.0, "menu": True})
+        m = ma.Menu(app, fone, keys=lambda: "", out=out); m.color = False
+        return ma, m, fone
+
+    def test_pareado_mas_desconectado_oferece_tentar_novamente(self):
+        ma, m, fone = self._pareado_mas_fora()
+        asyncio.run(m.loading(m.startup(False, 0)))
+        self.assertFalse(m.offer)                                       # só abre depois de quem chamou pedir
+        m.open_offer()
+        self.assertTrue(m.offer)
+        self.assertIn("desconectado do Windows", m.message)             # o motivo continua à vista
+        self.assertIn("escolha Tentar novamente", m.message)            # e o que fazer
+        for lines in (18, 24, 30):
+            quadro = "\n".join(m.render(78, lines))
+            self.assertIn("FONE DESCONECTADO", quadro, lines)
+            self.assertIn("> Tentar novamente", quadro, lines)          # a escolha já nasce marcada
+            self.assertIn("Seguir sem o fone", quadro, lines)
+            self.assertIn("R: tentar de novo", quadro, lines)
+            self.assertLessEqual(len(m.render(78, lines)), lines)
+        m.color = True
+        self.assertTrue(m.render(78, 24))                               # colorido também desenha
+
+    def test_tentar_novamente_ainda_fora_continua_oferecendo(self):
+        ma, m, fone = self._pareado_mas_fora()
+        asyncio.run(m.loading(m.startup(False, 0))); m.open_offer()
+        self.assertEqual(asyncio.run(m.handle("enter")), "")            # Enter na primeira escolha
+        self.assertTrue(m.offer)
+        self.assertIn("Ainda sem conexão.", m.message)
+        self.assertIn("escolha Tentar novamente", m.message)
+        self.assertFalse(m.booting)
+
+    def test_tentar_novamente_conecta_e_fecha_a_oferta(self):
+        ma, m, fone = self._pareado_mas_fora()
+        asyncio.run(m.loading(m.startup(False, 0))); m.open_offer()
+        fone.conectado = True                                           # o usuário tirou o fone da case
+        asyncio.run(m.handle("retry"))                                  # atalho R
+        self.assertFalse(m.offer)
+        self.assertEqual(m.link, "OK")
+        self.assertNotIn("Tentar novamente", m.message)
+
+    def test_seguir_sem_o_fone_fecha_a_oferta_e_q_ainda_sai(self):
+        ma, m, fone = self._pareado_mas_fora()
+        asyncio.run(m.loading(m.startup(False, 0))); m.open_offer()
+        asyncio.run(m.handle("down"))
+        self.assertEqual(m.offer_i, 1)
+        asyncio.run(m.handle("enter"))
+        self.assertFalse(m.offer)
+        self.assertIn("Segui sem o fone", m.message)
+        self.assertIn("Reconectar", m.message)
+        m.offer = True
+        self.assertEqual(asyncio.run(m.handle("quit")), "quit")
+        asyncio.run(m.handle("esc"))                                    # Esc também segue sem o fone
+        self.assertFalse(m.offer)
+
+    def test_outras_falhas_de_elo_nao_abrem_a_oferta(self):
+        ma, m = self._desconectado()                                    # "Nenhum N55/Flowbuds pareado": não é desconexão
+        asyncio.run(m.loading(m.startup(False, 0))); m.open_offer()
+        self.assertFalse(m.offer)
+        self.assertIn("tentar de novo", m.message)
+
+    def test_sessao_marca_pareado_mas_desconectado_para_o_menu(self):
+        import types
+        S = importlib.import_module("haylou_session")
+        estado = types.SimpleNamespace(CONNECTED=1, DISCONNECTED=0)
+        mods = {n: types.ModuleType(n) for n in ("winrt", "winrt.windows", "winrt.windows.devices",
+                                                 "winrt.windows.devices.bluetooth")}
+        mods["winrt.windows.devices.bluetooth"].BluetoothConnectionStatus = estado
+        with mock.patch.dict(sys.modules, mods):
+            sess = S.Session()
+            self.assertFalse(sess.unplugged)
+            sess.dev = types.SimpleNamespace(connection_status=0)
+            with self.assertRaises(S.NotConnected):
+                sess._require_connected()
+            self.assertTrue(sess.unplugged)
 
     def test_quiet_desiste_de_fone_mudo_e_captura_stderr(self):
         import asyncio

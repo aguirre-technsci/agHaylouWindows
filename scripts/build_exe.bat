@@ -2,6 +2,9 @@
 rem Gera HaylouN55.exe (um arquivo so, com Python e winrt dentro). Rode no Windows: scripts\build_exe.bat (de qualquer pasta)
 rem Usa um Python 3.9 a 3.13 (o 3.14 nao tem os pacotes winrt-*) e um venv proprio.
 rem Nada e gravado no repositorio: venv, caches, temporarios e o exe ficam em %LOCALAPPDATA%\haylou-windows\build
+rem No fim, instala o exe novo: guarda o config.json (procura em %LOCALAPPDATA% se nao estiver no lugar),
+rem apaga a pasta instalada (menos build), copia o exe, devolve o config.json e refaz o atalho. Pergunta antes.
+rem Em CI (variavel CI definida) so gera o exe, sem instalar.
 setlocal
 cd /d "%~dp0.."
 
@@ -55,4 +58,9 @@ echo Conferindo se o winrt veio dentro do exe...
 "%EXE%" --selftest || (echo FALHOU: o exe nao encontrou o winrt. & exit /b 1)
 echo.
 echo Pronto: "%EXE%"
+if defined CI goto :fim
+echo.
+echo Instalando o exe novo...
+"%EXE%" --reinstall || (echo FALHOU a reinstalacao. O exe novo esta em "%EXE%". & exit /b 1)
+:fim
 endlocal

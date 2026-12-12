@@ -109,6 +109,10 @@ async def open_socket(dev):
             print(f"  UUID {u}: conectado")
             return sock
         except Exception as e:  # noqa: BLE001
+            try:
+                sock.close()  # não deixa o socket da tentativa falha aberto
+            except Exception:  # noqa: BLE001
+                pass
             print(f"  UUID {u}: falhou ao conectar ({e})")
     raise RuntimeError("Não consegui abrir o canal RFCOMM (o fone está conectado ao Windows?).")
 

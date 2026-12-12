@@ -59,4 +59,4 @@ Atributos de definir (op `08`), consultar (op `09`), informação (op `02`) e co
 | Windows 11 + Python 3.10 + `winrt-*` 3.2.1 | funciona (V-04) |
 | `winrt-*` 4.x | não verificado (P-13) |
 | Python 3.14 | não verificado (P-22) |
-| `.exe` PyInstaller | planejado; não verificado (P-10) |
+| `.exe` PyInstaller | build e `--selftest` funcionam (V-11); uso do exe não verificado (V-12, P-12) |

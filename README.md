@@ -32,10 +32,12 @@ py .\src\haylou-windows.py --uninstall    # remove tarefa, atalho e a pasta inst
 Um arquivo só, sem precisar de Python. Na primeira abertura ele roda um assistente de 4 perguntas (instalar, atalho, modo jogo automático, menu ao iniciar), cada uma com o motivo e um padrão: Enter aceita.
 
 ```powershell
-.\scripts\build_exe.bat          # gera %LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe (usa Python 3.9 a 3.13; o 3.14 não tem os pacotes winrt)
+.\scripts\build_exe.bat          # gera %LOCALAPPDATA%\haylou-windows\build\dist\HaylouN55.exe e instala (usa Python 3.9 a 3.13; o 3.14 não tem os pacotes winrt)
 ```
 
 Sem Python local: o workflow `build-exe` (GitHub Actions, aba Actions > Run workflow) gera o `.exe` como artefato. `HaylouN55.exe --uninstall` desfaz tudo; `--install` refaz o assistente.
+
+O build termina instalando o exe novo (`HaylouN55.exe --reinstall`, pergunta antes): guarda o `config.json` (se não estiver no lugar, procura nas subpastas de `%LOCALAPPDATA%`), apaga a pasta instalada, copia o exe, devolve o `config.json` e refaz o atalho da Área de Trabalho. A subpasta `build` é mantida.
 
 ## Configuração
 

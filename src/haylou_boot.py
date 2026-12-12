@@ -1,11 +1,14 @@
 """Bootstrap (Python + venv), instalação na primeira execução, tarefa de logon e desinstalação.
 Só biblioteca padrão: roda antes de o winrt existir."""
 import base64
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 import haylou_config as C
 
@@ -74,6 +77,8 @@ def ensure_python():
         return
     if "--reset-venv" in sys.argv:
         sys.argv.remove("--reset-venv")
+        if os.path.isdir(venv_dir()) and not os.path.exists(os.path.join(venv_dir(), "pyvenv.cfg")):
+            sys.exit(f"Recusei: {venv_dir()} não parece um venv (sem pyvenv.cfg). Confira HAYLOU_VENV.")
         shutil.rmtree(venv_dir(), ignore_errors=True)
         print(f"Venv removido: {venv_dir()}")
     if os.environ.get("HAYLOU_BOOT") or _has_winrt(sys.executable):
@@ -509,3 +514,148 @@ def _setup_exe(force: bool = False):
     if not inside:
         print("  - este arquivo baixado pode ser apagado; abra pela cópia instalada" + (" ou pelo atalho." if atalho else "."))
     print("O fone precisa estar pareado, conectado ao Windows e fechado no app do celular.\n")
+
+
+# ---------------------------------------------------------------- reinstalação limpa (usada pelo build)
+CONFIG_KEYS = tuple(C.CONFIG_DEFAULTS)           # chaves que o nosso config.json sempre grava
+SWEEP_SKIP = {"temp", "node_modules", "site-packages", "__pycache__", ".git", "venv", "pip-cache"}
+KEEP_ON_WIPE = {"build"}  # o exe novo roda de dentro de build\dist, e o venv de lá poupa um pip install por build
+
+
+def _is_json_dict(path: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return isinstance(json.load(fh), dict)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_our_config(path: str) -> bool:
+    """config.json de outro programa também se chama assim: só vale o que tem as nossas chaves."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and sum(k in data for k in CONFIG_KEYS) >= 3
+
+
+def find_config(root=None, max_depth: int = 6, seconds: float = 30.0):
+    """Caminho do config.json: primeiro o lugar esperado (C.config_path()); se não achar, varre as
+    subpastas de %LOCALAPPDATA% (ou de `root`). Entre vários, prefere caminho com 'haylou' e o mais
+    recente. Devolve None se não achar."""
+    if _is_json_dict(C.config_path()):  # o atual vence qualquer cópia antiga achada na varredura
+        return C.config_path()
+    root = os.path.normpath(root or os.path.dirname(os.path.normpath(C.APP_DIR)))
+    base, limit, found = root.count(os.sep), time.time() + seconds, []
+    for d, dirs, files in os.walk(root):
+        if time.time() > limit:
+            print(f"  (busca interrompida após {seconds:g}s)")
+            break
+        dirs[:] = [x for x in dirs if x.lower() not in SWEEP_SKIP] if d.count(os.sep) - base < max_depth else []
+        p = os.path.join(d, "config.json")
+        if "config.json" in files and _is_our_config(p):
+            found.append(p)
+    if not found:
+        return None
+    return max(found, key=lambda p: ("haylou" in p.lower(), os.path.getmtime(p)))
+
+
+def _wipe(app: str):
+    """Apaga tudo dentro de `app`, menos KEEP_ON_WIPE. Devolve [(nome, erro)] do que não saiu."""
+    erros = []
+    for n in os.listdir(app):
+        if n.lower() in KEEP_ON_WIPE:
+            continue
+        p = os.path.join(app, n)
+        try:
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p)
+            else:
+                os.remove(p)
+        except OSError as e:
+            erros.append((n, e))
+    return erros
+
+
+def _write_atomic(path: str, data: bytes):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+
+
+def reinstall() -> bool:
+    """Reinstalação limpa a partir DESTE .exe (o build chama no fim): guarda o config.json, apaga a
+    pasta instalada, copia o exe, devolve o config.json e refaz o atalho. Se havia tarefa de logon,
+    ela é recriada (o watch.vbs some junto com a pasta). A configuração nunca fica só na pasta
+    apagada: a cópia de segurança em %TEMP% só é removida depois de conferida."""
+    app = os.path.normpath(C.APP_DIR)
+    exe = os.path.abspath(sys.executable)
+    if not FROZEN:
+        print("--reinstall é do .exe (o build usa). Para o código-fonte: py haylou-windows.py --install")
+        return False
+    if os.path.basename(app).lower() != "haylou-windows" or len(app) < 12:
+        print(f"Recusei: {app} não parece a pasta do programa.")
+        return False
+    try:
+        rel = os.path.relpath(exe, app)
+    except ValueError:  # outro disco (D: x C:): certamente fora da pasta instalada
+        rel = ".."
+    if not rel.startswith("..") and rel.split(os.sep)[0].lower() not in KEEP_ON_WIPE:
+        print("Este .exe está dentro da pasta instalada e seria apagado. Rode o exe novo, de fora dela.")
+        return False
+    if not interactive():
+        print("A reinstalação precisa de um console (ela pergunta antes de apagar).")
+        return False
+
+    print("Procurando o config.json...")
+    cfg = find_config() or (C.config_path() if os.path.exists(C.config_path()) else None)
+    stage = tempfile.mkdtemp(prefix="haylou-reinstall-")
+    saved = None
+    if cfg:
+        saved = os.path.join(stage, "config.json")
+        shutil.copy2(cfg, saved)
+        print(f"  achei e guardei: {cfg}")
+    else:
+        print("  não achei nenhum config.json: o assistente de primeiro uso roda de novo.")
+    print(f"Vou apagar o conteúdo de {app} (menos a subpasta build), copiar o exe novo,")
+    print("devolver o config.json e refazer o atalho da Área de Trabalho.")
+    if not _ask("Continuar?"):
+        shutil.rmtree(stage, ignore_errors=True)
+        print("Cancelado. Nada foi apagado.")
+        return False
+
+    had_task = _powershell("if(-not (Get-ScheduledTask -TaskName '" + _q(TASK_NAME) + "' -ErrorAction SilentlyContinue)){exit 3}") == 0
+    _powershell(STOP_WATCH_PS)
+    os.makedirs(app, exist_ok=True)
+    erros = _wipe(app)
+    if erros:
+        for n, e in erros:
+            print(f"Não consegui apagar {n}: {e}")
+        print(f"Pare o programa e rode de novo. Seu config.json está guardado em {saved or '(não havia)'}.")
+        return False
+    if saved:  # config primeiro: se o resto falhar, a configuração já está no lugar
+        _write_atomic(C.config_path(), _read_bytes(saved))
+    dst = os.path.join(app, EXE_NAME)
+    try:
+        shutil.copy2(exe, dst)
+    except OSError as e:
+        print(f"Não consegui copiar o exe para {app}: {e}")
+        return False
+    if not _same_file(exe, dst):
+        print("A cópia do exe não conferiu com o original.")
+        return False
+    if saved and _read_bytes(C.config_path()) != _read_bytes(saved):
+        print(f"O config.json devolvido não confere; a cópia está em {saved}.")
+        return False
+    shutil.rmtree(stage, ignore_errors=True)
+    atalho = _create_shortcut(dst, None, app)
+    tarefa = install_task() if had_task else None
+    print("\nReinstalado:")
+    print(f"  - programa: {dst}")
+    print(f"  - config.json: {'devolvido' if saved else 'novo (assistente na primeira abertura)'}")
+    print(f"  - atalho: {'atualizado' if atalho else 'NÃO consegui atualizar (' + EXE_NAME + ' --install tenta de novo)'}")
+    if had_task:
+        print(f"  - tarefa de logon: {'recriada' if tarefa else 'NÃO consegui recriar (' + EXE_NAME + ' install-task)'}")
+    return True

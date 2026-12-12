@@ -4,8 +4,28 @@ Formato: Keep a Changelog, em pt-BR. Datas ISO. Decisões em ARCHITECTURE §10; 
 
 ## [Não lançado]
 
+### 2026-12-12 (auditoria)
+**Corrigido** (cada um reproduzido antes; V-14 a V-16)
+- Parser: falso header com tamanho gigante travava a leitura e escondia o frame válido (`MAX_LENGTH` = 512).
+- `--reset-venv` apagava qualquer pasta apontada por `HAYLOU_VENV`; agora só apaga se houver `pyvenv.cfg`.
+- `ensure_game_mode` não envia mais "ligar" quando a consulta ao fone não responde (P-18).
+- `--reinstall`: exe em outro disco (`relpath` levantava `ValueError`) e preferência pelo `config.json` atual, mesmo incompleto, sobre cópias antigas da varredura.
+- Socket de tentativa falha em `open_socket` agora é fechado.
+
+**Documentação**: `docs/AUDITORIA.md` (achados, o que reescrever e em que ordem).
+
+### 2026-12-12 (2ª entrega)
+**Corrigido**
+- Menu ASCII ainda empilhava quadros no console do autor. Agora cada linha é escrita com posição absoluta e só se mudou (sem `\n`, sem `2J`); o quadro nunca passa da altura nem da largura da janela (janelas e mensagem encolhem; abaixo de 45x14 mostra só "Janela pequena"); redimensionar repinta tudo; o VT é ligado por `ctypes` e, sem VT, o menu usa `cls`; o prompt de "Renomear o fone" fica na linha certa (D-14; causa exata não reproduzida, falta conferir no Windows, P-26).
+
+**Adicionado**
+- `HaylouN55.exe --reinstall`, chamado no fim do `build_exe.bat`: guarda o `config.json` (lugar esperado; senão varre `%LOCALAPPDATA%`), apaga a pasta instalada menos `build\`, copia o exe, devolve o `config.json`, refaz o atalho e a tarefa de logon (D-13; P-25). Em CI o build não instala.
+- 16 testes: 5 do menu (sem `\n`/`2J`, só o que mudou, cabe em qualquer janela, redimensionar, sem ANSI) e 11 da reinstalação.
+
 ### 2026-12-12
 **Corrigido**
+- Menu ASCII: redesenha no lugar, em tela alternativa, sem empilhar quadros no histórico do terminal; a caixa de mensagem encolhe em janela baixa (falta conferir no Windows).
+- `watch` nunca abre o assistente de primeiro uso: a tarefa o iniciava antes de o `setup` ser gravado e ele travava esperando resposta numa janela oculta (V-13).
 - `build_exe.bat` não grava mais no repositório: venv, caches, `work`, `.spec` e o exe vão para `%LOCALAPPDATA%\haylou-windows\build` (D-12). Venv de build quebrado é recriado. Rodar o programa e os testes não cria `__pycache__`. Workflow atualizado para o novo caminho do exe.
 
 **Adicionado**

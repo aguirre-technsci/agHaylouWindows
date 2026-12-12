@@ -34,8 +34,8 @@ Fluxo de uma execução: `main()` → (`--selftest` e `--uninstall` saem antes d
 | `haylou_protocol.py` | `build_packet`, `decode_game_mode`, `ATTRS`, parser de frames | nada |
 | `haylou_session.py` | `Session`, `find_device`, `read_attr`, `send_set` | protocol, winrt |
 | `haylou_config.py` | `load_config`, `save_config`, `log`, `single_instance` | stdlib |
-| `haylou_boot.py` | `ensure_python`, `first_run_setup`, `install_task`, `remove_task`, `uninstall` | config, stdlib |
-| `menu_ascii.py` | `Menu` | entrada (por `sys.modules`) |
+| `haylou_boot.py` | `ensure_python`, `first_run_setup`, `install_task`, `remove_task`, `uninstall`, `reinstall`, `find_config` | config, stdlib |
+| `menu_ascii.py` | `Menu` (`render` monta o quadro, `paint` escreve só o que mudou, `enable_vt`) | entrada (por `sys.modules`) |
 
 **Regras de fronteira:** ver RULES §3. O menu acessa a entrada por nome; o teste `test_menu_encontra_todos_os_nomes_na_entrada` confere que todos os nomes existem.
 
@@ -45,7 +45,7 @@ Fluxo de uma execução: `main()` → (`--selftest` e `--uninstall` saem antes d
 | --- | --- |
 | sim | `src/`: `haylou-windows.py`, `haylou_*.py`, `menu_ascii.py`, `requirements.txt` (tudo junto: é o que `APP_FILES` leva) |
 | sim | `tests/`: `test_haylou.py` (suíte válida), `test_install.py` (obsoleto, A-01) |
-| sim | `scripts/build_exe.bat`, `.github/workflows/build-exe.yml` (nunca executados, P-10) |
+| sim | `scripts/build_exe.bat`, `.github/workflows/build-exe.yml` (`.bat` funciona (V-11); workflow não executado) |
 | sim | `README.md`, `CLAUDE.md`, `docs/`, `LICENSE`, `.gitignore` |
 
 ## 5. Dados e estado
@@ -71,6 +71,9 @@ Ver BUILD §3 e a ajuda do programa (`help`). Os comandos além do modo jogo (AN
 | Cópia da instalação não confere | não apaga os originais, não marca `setup` |
 | Pasta com nome errado no `--uninstall` | recusa |
 | Atalho falha | avisa, marca `setup: done` mesmo assim, ensina o `--install` |
+| `--reinstall` não apaga algo | para antes de copiar; o `config.json` fica em `%TEMP%\haylou-reinstall-*` |
+| `--reinstall` sem `config.json` em lugar nenhum | segue; o assistente roda na próxima abertura |
+| Console menor que 45x14 | o menu mostra só "Janela pequena" |
 
 ## 8. Parte isolada de maior risco: comandos que alteram o fone
 
@@ -96,6 +99,8 @@ Estratégia em RULES §5 e BUILD §8: `test_haylou.py` offline, com dublês; che
 | D-10 | Firmware e reset de fábrica não portados | risco | relato do autor |
 | D-11 | Layout `src/` (programa), `tests/`, `scripts/`, `docs/`; a raiz só tem README, LICENSE, CLAUDE.md, `.gitignore`. `_is_repo` procura o `.git` em `src/` e na pasta acima | raiz enxuta; o instalador continua copiando só `APP_FILES` | esta sessão (2026-12-12) |
 | D-12 | Build e execução não gravam no repositório: tudo do build em `%LOCALAPPDATA%\haylou-windows\build`; sem `__pycache__` | o repositório fica no OneDrive; um `.build-venv` lá dentro ficou com o `pip` incompleto (causa não provada) | esta sessão (2026-12-12) |
+| D-13 | `HaylouN55.exe --reinstall` (chamado no fim do `build_exe.bat`): guarda o `config.json` (esperado, senão varredura de `%LOCALAPPDATA%` com validação das chaves), apaga a pasta instalada **exceto `build\`**, copia o exe, devolve o `config.json`, refaz atalho e tarefa. Pergunta `[S/n]` antes de apagar (RULES §1). Pulado quando `CI` está definida | pedido do autor (pasta sem sobras, configuração preservada). `build\` fica porque o exe novo roda de lá e o venv de build evita reinstalar pacotes; o pedido era "apagar tudo", então é revisável | esta sessão (2026-12-12) |
+| D-14 | O menu escreve cada linha com posição absoluta (`ESC[l;1H`), só as que mudaram, sem `\n` e sem `2J`; quadro limitado à altura e largura da janela; `ctypes` liga o VT; sem VT usa `cls` | `\n` na última linha rola a tela e `2J` empilha o quadro velho no histórico; causa do empilhamento no console do autor não reproduzida (P-26) | esta sessão (2026-12-12) |
 
 ## 11. Fora de escopo
 

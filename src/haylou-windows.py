@@ -17,6 +17,7 @@ Uso:
     py haylou-windows.py --reset-venv # apaga o ambiente virtual e recria na próxima execução
     py haylou-windows.py --install    # refaz a instalação (move os arquivos e recria o atalho)
     py haylou-windows.py --uninstall  # remove tarefa, atalho e a pasta instalada (pergunta antes)
+    HaylouN55.exe --reinstall         # (o build chama) apaga a pasta instalada, mantém o config.json e refaz o atalho
     py haylou-windows.py install-task # tarefa de logon que roda o watch SEM janela (via VBS)
     py haylou-windows.py remove-task  # remove essa tarefa e encerra o watch em segundo plano
 
@@ -234,7 +235,9 @@ async def ensure_game_mode(sess: Session, on: bool = True, attempts: int = 6, wa
             st = await sess.request(OP_GET_RUN_INFO, status_payload())
             if st is not None and decode_game_mode(st) == on:
                 return True  # já está no estado pedido: não reenvia (o fone pode reiniciar)
-            f = await sess.request(OP_SET_DEVICE_INFO, game_mode_payload(on))
+            # Sem resposta à consulta, não envia: a confirmação também precisaria dela, e reenviar
+            # "ligar" às cegas pode reiniciar o fone (P-18). Fecha e tenta de novo.
+            f = await sess.request(OP_SET_DEVICE_INFO, game_mode_payload(on)) if st is not None else None
             if f is not None and f.seq == 0:
                 st = await sess.request(OP_GET_RUN_INFO, status_payload())
                 if st is not None and decode_game_mode(st) == on:
@@ -512,8 +515,11 @@ def main():
     try:
         if "--uninstall" in sys.argv:  # antes de tudo: não cria venv só para apagá-lo
             sys.exit(0 if boot.uninstall() else 1)
+        if "--reinstall" in sys.argv:  # build: troca a pasta instalada por este .exe, guardando o config.json
+            sys.exit(0 if boot.reinstall() else 1)
         boot.ensure_python()
-        boot.first_run_setup("--install" in sys.argv)
+        if "watch" not in sys.argv[1:]:  # roda oculto pela tarefa: nunca perguntar nada
+            boot.first_run_setup("--install" in sys.argv)
         sys.argv = [a for a in sys.argv if a not in ("--install", "--atalho")]
         if sys.argv[1:] in (["install-task"], ["remove-task"]):
             ok = boot.install_task() if sys.argv[1] == "install-task" else boot.remove_task()

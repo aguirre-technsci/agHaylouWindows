@@ -9,7 +9,8 @@ import sys
 import textwrap
 
 LEFT_W = 16          # largura interna da janela de categorias
-ROWS = 10            # linhas visíveis nas janelas
+ROWS = 10            # linhas visíveis nas janelas (encolhe em console baixo)
+MIN_COLS, MIN_LINES = 45, 14   # abaixo disso o quadro não cabe: pede para aumentar a janela
 
 CATEGORIES = [
     ("Jogo", ["gamemode", "auto", "delay", "menu"]),
@@ -86,6 +87,22 @@ def paint_window(seg: str, focused: bool) -> str:
     return f"{BORDER}|{body}{BORDER}|{RESET}"
 
 
+def enable_vt() -> bool:
+    """Liga as sequências ANSI no console do Windows (ctypes). False = console antigo ou sem console."""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.GetStdHandle.restype = ctypes.c_void_p
+        k.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        h = k.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if not k.GetConsoleMode(ctypes.c_void_p(h), ctypes.byref(mode)):
+            return False
+        return bool(k.SetConsoleMode(h, mode.value | 0x0001 | 0x0004))  # PROCESSED_OUTPUT | VT_PROCESSING
+    except (AttributeError, OSError, ImportError):
+        return False
+
+
 def read_key() -> str:
     """Devolve up, down, left, right, enter, esc, quit ou ''."""
     import msvcrt
@@ -112,6 +129,9 @@ class Menu:
         self.app, self.sess, self.keys = app, sess, keys
         self.out = out or sys.stdout
         self.color = "NO_COLOR" not in os.environ
+        self.vt = True            # False: console sem ANSI; redesenha com 'cls'
+        self.prev = None          # último quadro escrito (só as linhas que mudam são reescritas)
+        self.size = None          # (colunas, linhas) do último quadro; mudou = repinta tudo
         self.cat = 0
         self.item = 0
         self.depth = 0            # 0 categorias, 1 itens, 2 escolhas
@@ -259,7 +279,13 @@ class Menu:
         elif key == "nome":
             self.message = "Digite o novo nome e tecle Enter (vazio cancela):"
             self.draw()
+            lines = shutil.get_terminal_size((80, 30)).lines
+            row = min(len(self.prev or []) + 1, lines)
+            self.out.write(f"\x1b[{row};1H\x1b[K\x1b[?25h" if self.vt else "\n")  # cursor visível para digitar
+            self.out.flush()
             name = (await asyncio.get_running_loop().run_in_executor(None, input, "> ")).strip()
+            self.out.write("\x1b[?25l" if self.vt else "")
+            self.prev = None  # o que foi digitado (e uma rolagem) sujou a tela: repinta tudo
             if name:
                 await self.busy(app.cmd_name(sess, name))
             else:
@@ -273,15 +299,27 @@ class Menu:
 
     # ------------------------------------------------------------ tela
     @staticmethod
-    def window(rows, selected):
-        start = max(0, min(selected - ROWS + 1, len(rows) - ROWS))
-        return rows[start:start + ROWS]
+    def window(rows, selected, n=ROWS):
+        start = max(0, min(selected - n + 1, len(rows) - n))
+        return rows[start:start + n]
 
-    def draw(self):
-        cols = shutil.get_terminal_size((80, 30)).columns
-        width = max(58, min(cols - 1, 76))
+    def render(self, cols: int, lines: int):
+        """Monta o quadro (lista de linhas) para uma janela de cols x lines. Nunca passa disso:
+        linha mais larga quebraria e linha a mais rolaria a tela, empilhando quadros."""
+        if cols < MIN_COLS or lines < MIN_LINES:
+            aviso = ["Janela pequena.", f"Aumente para {MIN_COLS}x{MIN_LINES}", "ou mais.", "(Q sai)"]
+            return [a[:max(1, cols - 1)] for a in aviso][:lines]
+        width = min(cols - 1, 76)
         right = width - LEFT_W - 5
         name, keys = CATEGORIES[self.cat]
+
+        speech = []
+        for part in self.message.splitlines():
+            speech += textwrap.wrap(part.strip(), width - 4) or [""]
+        avail = lines - 8  # sobra depois de status (3), bordas das janelas (2), da fala (2) e do rodapé (1)
+        speech_h = max(1, min(max(3, len(speech)), 15, avail - ROWS))
+        rows_n = max(4, min(ROWS, avail - speech_h))
+        speech_h = max(1, min(speech_h, avail - rows_n))
 
         left = []
         for i, (label, _) in enumerate(CATEGORIES):
@@ -312,19 +350,35 @@ class Menu:
         game = self.values.get("gamemode", "?")
         status = f" Elo: {self.link:<10} Modo jogo: {game.upper()}"
         screen = box("FLOWBUDS N55", [status], width - 2, 1)
-        a = box("MENU", left, LEFT_W, ROWS)
-        b = box(title.upper(), self.window(rows, selected), right, ROWS)
+        a = box("MENU", self.window(left, self.cat, rows_n), LEFT_W, rows_n)
+        b = box(title.upper(), self.window(rows, selected, rows_n), right, rows_n)
         screen += [f"{x} {y}" for x, y in zip(a, b)]
+        screen += box("", [" " + s for s in speech[:speech_h]], width - 2, speech_h)
+        screen.append(" Setas: mover/entrar/voltar   Enter: escolher   Esc: voltar   Q: sair"[:width])
+        return self.colorize(screen) if self.color else screen
 
-        speech = []
-        for part in self.message.splitlines():
-            speech += textwrap.wrap(part.strip(), width - 4) or [""]
-        height = max(3, min(len(speech), 15))
-        screen += box("", [" " + s for s in speech[:height]], width - 2, height)
-        screen.append(" Setas: mover/entrar/voltar   Enter: escolher   Esc: voltar   Q: sair")
+    def paint(self, frame, cols: int, lines: int):
+        """Escreve o quadro por cima do anterior: cada linha com posição absoluta (sem '\\n', que rolaria
+        a tela) e só as que mudaram. Tamanho novo ou prev vazio repinta tudo. Sem '2J': ele empilharia
+        o quadro velho no histórico."""
+        if not self.vt:  # console sem ANSI: limpa e reescreve (pisca, mas não empilha)
+            os.system("cls")
+            self.out.write("\n".join(frame))
+            self.prev, self.size = list(frame), (cols, lines)
+            return
+        force = self.prev is None or self.size != (cols, lines)
+        prev = [] if force else self.prev
+        parts = [f"\x1b[{i + 1};1H{text}\x1b[K" for i, text in enumerate(frame)
+                 if force or i >= len(prev) or prev[i] != text]
+        parts += [f"\x1b[{i + 1};1H\x1b[K" for i in range(len(frame), len(prev))]  # quadro encolheu
+        if force and len(frame) < lines:
+            parts.append(f"\x1b[{len(frame) + 1};1H\x1b[J")  # sobras de uma tela anterior
+        self.prev, self.size = list(frame), (cols, lines)
+        self.out.write("".join(parts))
 
-        text = self.colorize(screen) if self.color else screen
-        self.out.write("\x1b[2J\x1b[H" + "\n".join(text) + "\n")
+    def draw(self):
+        size = shutil.get_terminal_size((80, 30))
+        self.paint(self.render(size.columns, size.lines), size.columns, size.lines)
         self.out.flush()
 
     def colorize(self, screen):
@@ -384,7 +438,19 @@ class Menu:
         return ""
 
     async def run(self, auto=False, delay=3.0) -> str:
-        os.system("")  # liga as cores ANSI no console do Windows
+        self.vt = enable_vt() if os.name == "nt" else True
+        self.color = self.color and self.vt
+        # tela alternativa (sem histórico de rolagem), cursor oculto e sem quebra automática de
+        # linha; restaura em qualquer saída
+        if self.vt:
+            self.out.write("\x1b[?1049h\x1b[?25l\x1b[?7l")
+        try:
+            return await self._loop(auto, delay)
+        finally:
+            self.out.write("\x1b[?7h\x1b[?25h\x1b[?1049l" if self.vt else "\n")
+            self.out.flush()
+
+    async def _loop(self, auto, delay) -> str:
         app = self.app
         self.message = "Abrindo o elo com o fone..."
         self.draw()
@@ -401,5 +467,4 @@ class Menu:
             self.draw()
             result = await self.handle(await loop.run_in_executor(None, self.keys))
             if result:
-                self.out.write("\x1b[2J\x1b[H")
                 return result

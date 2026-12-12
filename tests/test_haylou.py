@@ -1,7 +1,7 @@
 """Testes offline (sem Windows, sem fone). Rodar: py tests\test_haylou.py"""
 import warnings; warnings.simplefilter("ignore", ResourceWarning)
 import sys; sys.dont_write_bytecode = True
-import base64, importlib, importlib.util, io, json, os, re, sys, tempfile, unittest
+import asyncio, base64, importlib, importlib.util, io, json, os, re, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")  # código do programa
@@ -185,6 +185,84 @@ class ConfigEMenu(Base):
         m.draw()
         self.assertIn("Abrir menu ao iniciar", out.getvalue())
 
+    def _ma(self):
+        spec = importlib.util.spec_from_file_location("ma", os.path.join(ROOT, "menu_ascii.py"))
+        ma = importlib.util.module_from_spec(spec); spec.loader.exec_module(ma)
+        return ma
+
+    def test_menu_redesenha_no_lugar_em_tela_alternativa(self):
+        import asyncio
+        ma = self._ma()
+        teclas = iter(["down", "down", "quit"])
+        out = io.StringIO(); m = ma.Menu(self.entry, None, keys=lambda: next(teclas), out=out)
+
+        async def nada(*a, **k):
+            pass
+
+        with mock.patch.object(m, "refresh", nada), mock.patch.object(ma.shutil, "get_terminal_size",
+                                                                        lambda *a: os.terminal_size((80, 20))):
+            self.assertEqual(asyncio.run(m.run()), "quit")
+        s = out.getvalue()
+        self.assertTrue(s.startswith("\x1b[?1049h"))                 # entra na tela alternativa
+        self.assertTrue(s.endswith("\x1b[?7h\x1b[?25h\x1b[?1049l"))   # e devolve o terminal como estava
+        self.assertNotIn("\x1b[2J", s)                               # 2J empilha quadros no histórico
+        self.assertNotIn("\n", s)                                    # '\n' na última linha rola a tela
+        linhas = [int(n) for n in re.findall(r"\x1b\[(\d+);1H", s)]
+        self.assertEqual(max(linhas), 20)                            # usa até a última linha (20) e nunca passa dela
+
+    def test_menu_so_reescreve_o_que_mudou(self):
+        ma = self._ma()
+        out = io.StringIO(); m = ma.Menu(self.entry, None, keys=lambda: "", out=out)
+        m.color = False
+        with mock.patch.object(ma.shutil, "get_terminal_size", lambda *a: os.terminal_size((80, 30))):
+            m.draw(); primeiro = out.getvalue(); out.truncate(0); out.seek(0)
+            m.draw()
+            self.assertEqual(out.getvalue(), "")                       # quadro igual: nada é escrito
+            m.cat = 1; m.draw()
+        mudou = re.findall(r"\x1b\[(\d+);1H", out.getvalue())
+        self.assertLess(len(mudou), len(re.findall(r"\x1b\[(\d+);1H", primeiro)))
+        self.assertNotIn("Controle de ru", primeiro)                  # (Jogo era a categoria inicial)
+        self.assertIn("Controle de ru", out.getvalue())
+
+    def test_menu_quadro_cabe_em_qualquer_janela(self):
+        ma = self._ma()
+        m = ma.Menu(self.entry, None, keys=lambda: "", out=io.StringIO()); m.color = False
+        m.message = "Mensagem longa. " * 30
+        for cat, depth in ((0, 0), (3, 1), (3, 2)):
+            m.cat, m.depth, m.item = cat, depth, 0
+            m.choices = [("on", "on"), ("off", "off")] * 3
+            for cols in (45, 60, 80, 200):
+                for lines in range(ma.MIN_LINES, 45):
+                    q = m.render(cols, lines)
+                    self.assertLessEqual(len(q), lines, (cols, lines))
+                    self.assertLessEqual(max(len(x) for x in q), cols - 1, (cols, lines))
+        q = m.render(40, 30)                                          # estreita demais: só o aviso
+        self.assertIn("Janela pequena.", q[0]); self.assertLessEqual(max(len(x) for x in q), 39)
+        self.assertLessEqual(len(m.render(80, 10)), 10)
+
+    def test_menu_redimensionar_repinta_tudo(self):
+        ma = self._ma()
+        out = io.StringIO(); m = ma.Menu(self.entry, None, keys=lambda: "", out=out); m.color = False
+        tam = [os.terminal_size((80, 30))]
+        with mock.patch.object(ma.shutil, "get_terminal_size", lambda *a: tam[0]):
+            m.draw(); out.truncate(0); out.seek(0)
+            tam[0] = os.terminal_size((100, 40)); m.draw()
+        self.assertGreaterEqual(len(re.findall(r"\x1b\[\d+;1H", out.getvalue())), 21)
+        self.assertIn("\x1b[J", out.getvalue())                       # limpa o que sobrou abaixo
+
+    def test_menu_console_sem_ansi_limpa_e_nao_empilha(self):
+        ma = self._ma()
+        out = io.StringIO(); m = ma.Menu(self.entry, None, keys=lambda: "", out=out)
+        m.vt = False; m.color = False
+        with mock.patch.object(ma.os, "system") as sysm, mock.patch.object(
+                ma.shutil, "get_terminal_size", lambda *a: os.terminal_size((80, 30))):
+            m.draw(); m.draw()
+        self.assertEqual([c.args for c in sysm.call_args_list], [("cls",), ("cls",)])
+        self.assertNotIn("\x1b", out.getvalue())
+
+    def test_enable_vt_sem_windows_devolve_false(self):
+        self.assertFalse(self._ma().enable_vt())                     # ctypes.windll não existe aqui
+
 
 class Divisao(Base):
     def test_menu_encontra_todos_os_nomes_na_entrada(self):
@@ -342,6 +420,28 @@ class ModoExe(Base):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_watch_oculto_nunca_abre_o_assistente(self):
+        # A tarefa inicia o watch no meio do assistente (setup ainda vazio), com um console oculto:
+        # perguntar ali trava o processo para sempre.
+        os.makedirs(self.app)
+        dst = os.path.join(self.app, self.boot.EXE_NAME)
+        wr(dst, b"MZ-fake-exe")
+        e, visto = self.entry, []
+
+        async def fake_main(args):
+            visto.append(args)
+
+        with mock.patch.object(sys, "executable", dst), mock.patch.object(sys, "argv", [dst, "watch"]), \
+             mock.patch.object(e.boot, "FROZEN", True), mock.patch.object(e.boot, "interactive", lambda: True), \
+             mock.patch.object(e, "main_async", fake_main), \
+             mock.patch("builtins.input", side_effect=AssertionError("o watch perguntou algo")) as ask:
+            try:
+                e.main()
+            except SystemExit:
+                pass
+        ask.assert_not_called()
+        self.assertEqual(visto, [["watch"]])
+
     def test_sem_venv_nem_relancamento(self):
         with mock.patch.object(self.boot.subprocess, "call") as call, mock.patch.object(self.boot.subprocess, "run") as run:
             self.boot.ensure_python()
@@ -406,6 +506,201 @@ class ModoExe(Base):
         wr(self.exe, b"MZ-versao-nova")
         self.run_setup(["s"])
         self.assertEqual(rd(os.path.join(self.app, self.boot.EXE_NAME)), b"MZ-versao-nova")
+
+
+class ReinstalacaoLimpa(Base):
+    """`HaylouN55.exe --reinstall` (o build chama): guarda o config.json, apaga a pasta, devolve."""
+    CFG = {"auto_on": True, "auto_on_delay": 7.0, "menu": True, "setup": "done"}
+
+    def setUp(self):
+        super().setUp()
+        self.exe = os.path.join(self.here, self.boot.EXE_NAME)
+        wr(self.exe, b"MZ-exe-novo")
+        for p in (mock.patch.object(self.boot, "FROZEN", True), mock.patch.object(sys, "executable", self.exe),
+                  mock.patch.object(self.boot, "interactive", lambda: True)):
+            p.start(); self.addCleanup(p.stop)
+        self.local = os.path.dirname(self.app)
+
+    def instalado(self, config=True):
+        os.makedirs(os.path.join(self.app, "venv"))
+        wr(os.path.join(self.app, "venv", "lixo.txt"), "x")
+        for n in ("haylou-windows.py", "watch.log", "watch.vbs", "HaylouN55.exe"):
+            wr(os.path.join(self.app, n), "velho")
+        os.makedirs(os.path.join(self.app, "build", "dist"))
+        wr(os.path.join(self.app, "build", "dist", "HaylouN55.exe"), "build")
+        if config:
+            wr(os.path.join(self.app, "config.json"), json.dumps(self.CFG))
+
+    def roda(self, resp="", task=True):
+        b = self.boot
+        def fake_ps(script):
+            self.ps.append(base64.b64encode(script.encode("utf-16-le")))
+            return 0 if task or "Get-ScheduledTask" not in script else 3
+        with mock.patch.object(b, "_powershell", fake_ps), mock.patch("builtins.input", lambda *a: resp):
+            return b.reinstall()
+
+    def conteudo(self):
+        return sorted(os.listdir(self.app))
+
+    def test_apaga_tudo_menos_build_e_devolve_o_config(self):
+        self.instalado(); antes = rd(os.path.join(self.app, "config.json"))
+        self.assertTrue(self.roda())
+        self.assertEqual(self.conteudo(), ["HaylouN55.exe", "build", "config.json", "watch.vbs"])  # vbs: da tarefa recriada
+        self.assertEqual(rd(os.path.join(self.app, "config.json")), antes)
+        self.assertEqual(rd(os.path.join(self.app, "HaylouN55.exe")), b"MZ-exe-novo")
+        self.assertTrue(os.path.exists(os.path.join(self.app, "build", "dist", "HaylouN55.exe")))
+        todos = " ".join(self.ps_text(i) for i in range(len(self.ps)))
+        self.assertIn("Haylou N55.lnk", todos); self.assertIn("--atalho", todos)   # atalho refeito
+        self.assertIn("Register-ScheduledTask", todos)                             # tarefa recriada
+
+    def test_sem_tarefa_antes_nao_cria_tarefa(self):
+        self.instalado(); self.assertTrue(self.roda(task=False))
+        self.assertNotIn("Register-ScheduledTask", " ".join(self.ps_text(i) for i in range(len(self.ps))))
+        self.assertFalse(os.path.exists(os.path.join(self.app, "watch.vbs")))
+
+    def test_acha_o_config_em_subpasta_e_ignora_os_de_outros_programas(self):
+        self.instalado(config=False)
+        os.makedirs(os.path.join(self.local, "Chrome", "Dados"))
+        wr(os.path.join(self.local, "Chrome", "Dados", "config.json"), json.dumps({"theme": "dark", "menu": True}))
+        os.makedirs(os.path.join(self.local, "Antigo", "haylou-velho"))
+        wr(os.path.join(self.local, "Antigo", "haylou-velho", "config.json"), json.dumps(self.CFG))
+        self.assertTrue(self.roda())
+        self.assertEqual(json.loads(rd(os.path.join(self.app, "config.json"), "r")), self.CFG)
+
+    def test_find_config_prefere_o_lugar_esperado_depois_haylou_depois_o_mais_novo(self):
+        b = self.boot
+        a = os.path.join(self.local, "X", "config.json"); h = os.path.join(self.local, "Y", "haylou", "config.json")
+        for p, c in ((a, dict(self.CFG, auto_on_delay=1.0)), (h, dict(self.CFG, auto_on_delay=2.0))):
+            os.makedirs(os.path.dirname(p)); wr(p, json.dumps(c))
+        os.utime(h, (1, 1))                                        # o de 'haylou' é mais velho e ainda assim vence
+        self.assertEqual(b.find_config(), h)
+        os.makedirs(self.app); wr(b.C.config_path(), json.dumps(self.CFG))
+        self.assertEqual(b.find_config(), b.C.config_path())       # o esperado vence a varredura
+
+    def test_find_config_nao_entra_em_temp_nem_venv(self):
+        b = self.boot
+        for d in ("Temp", os.path.join("haylou-windows", "venv")):
+            p = os.path.join(self.local, d, "config.json"); os.makedirs(os.path.dirname(p)); wr(p, json.dumps(self.CFG))
+        self.assertIsNone(b.find_config())
+
+    def test_sem_config_nenhum_segue_sem_config(self):
+        self.instalado(config=False); self.assertTrue(self.roda())
+        self.assertNotIn("config.json", self.conteudo())
+
+    def test_cancelar_nao_apaga_nada(self):
+        self.instalado(); antes = self.conteudo()
+        self.assertFalse(self.roda(resp="n"))
+        self.assertEqual(self.conteudo(), antes)
+
+    def test_falha_ao_apagar_deixa_o_config_guardado(self):
+        self.instalado(); guardado = os.path.join(self.tmp, "stage"); os.makedirs(guardado)
+        with mock.patch.object(self.boot.tempfile, "mkdtemp", lambda **k: guardado), \
+             mock.patch.object(self.boot, "_wipe", lambda app: [("venv", OSError("em uso"))]):
+            self.assertFalse(self.roda())
+        self.assertEqual(json.loads(rd(os.path.join(guardado, "config.json"), "r")), self.CFG)
+
+    def test_recusa_exe_de_dentro_da_pasta_e_pasta_errada(self):
+        self.instalado()
+        dentro = os.path.join(self.app, "venv", "HaylouN55.exe"); wr(dentro, "x")
+        with mock.patch.object(sys, "executable", dentro):
+            self.assertFalse(self.roda())
+        self.assertIn("venv", self.conteudo())
+        with mock.patch.object(self.C, "APP_DIR", os.path.join(self.local, "outra-pasta-qualquer")):
+            self.assertFalse(self.roda())
+
+    def test_sem_console_ou_fora_do_exe_nao_faz_nada(self):
+        self.instalado(); antes = self.conteudo()
+        with mock.patch.object(self.boot, "interactive", lambda: False):
+            self.assertFalse(self.roda())
+        with mock.patch.object(self.boot, "FROZEN", False):
+            self.assertFalse(self.roda())
+        self.assertEqual(self.conteudo(), antes)
+
+    def test_main_trata_reinstall_antes_do_assistente(self):
+        e, visto = self.entry, []
+        with mock.patch.object(sys, "argv", [self.exe, "--reinstall"]), \
+             mock.patch.object(e.boot, "reinstall", lambda: visto.append("reinstall") or True), \
+             mock.patch.object(e.boot, "first_run_setup", side_effect=AssertionError("abriu o assistente")):
+            with self.assertRaises(SystemExit) as cm:
+                e.main()
+        self.assertEqual((visto, cm.exception.code), (["reinstall"], 0))
+
+
+class Auditoria(Base):
+    """Bugs achados na auditoria de 2026-12-12 (cada um reproduzido antes de corrigir)."""
+    def test_header_falso_com_tamanho_gigante_nao_trava_o_parser(self):
+        P = sys.modules["haylou_protocol"]
+        bom = P.build_frame(0x09, b"\x01\x02\x03", 5)
+        falso = bytes([0xAA, 0xBB, 0xCC, 0xC0, 0x09, 0xFF, 0xFF])
+        frames, _ = P.parse_frames(falso + bom)
+        self.assertEqual([(f.op, f.payload) for f in frames], [(0x09, b"\x01\x02\x03")])
+        buf, got = b"", []                                         # e chegando aos pedaços
+        for b in falso + bom:
+            fr, buf = P.parse_frames(buf + bytes([b])); got += fr
+        self.assertEqual(len(got), 1)
+
+    def test_ensure_game_mode_nao_envia_ligar_se_a_consulta_nao_responde(self):
+        e, enviados = self.entry, []
+
+        class Mudo:
+            sock = object()
+            def close(s): pass
+            async def request(s, op, payload, timeout=3.0):
+                enviados.append(op); return None
+
+        with mock.patch.object(e, "log", lambda *a: None):
+            ok = asyncio.run(e.ensure_game_mode(Mudo(), True, attempts=2, wait=0))
+        self.assertFalse(ok)
+        self.assertNotIn(e.OP_SET_DEVICE_INFO, enviados)           # só consultas, nenhum "ligar" às cegas
+
+    def test_ensure_game_mode_envia_quando_a_consulta_diz_desligado(self):
+        e, estado, enviados = self.entry, [False], []
+        P = sys.modules["haylou_protocol"]
+
+        class Fone:
+            sock = object()
+            def close(s): pass
+            async def request(s, op, payload, timeout=3.0):
+                enviados.append(op)
+                if op == P.OP_SET_DEVICE_INFO:
+                    estado[0] = True; return P.Frame(0, op, 0, b"\x01")
+                return P.Frame(0, op, 0, b"\x01\x02\x0b" + bytes([1 if estado[0] else 0]))
+
+        self.assertTrue(asyncio.run(e.ensure_game_mode(Fone(), True, attempts=2, wait=0)))
+        self.assertEqual(enviados.count(P.OP_SET_DEVICE_INFO), 1)
+
+    def test_reinstall_exe_em_outro_disco_nao_quebra(self):
+        b = self.boot
+        with mock.patch.object(b, "FROZEN", True), mock.patch.object(b, "interactive", lambda: True), \
+             mock.patch.object(b.os.path, "relpath", side_effect=ValueError("discos diferentes")), \
+             mock.patch.object(b, "find_config", lambda: None), mock.patch.object(b, "_ask", lambda *a, **k: False):
+            self.assertFalse(b.reinstall())                        # chegou na pergunta (e o usuário disse não)
+
+    def test_find_config_prefere_o_atual_mesmo_incompleto(self):
+        b = self.boot; os.makedirs(self.app)
+        wr(b.C.config_path(), json.dumps({"menu": True}))          # editado à mão: só uma chave
+        velho = os.path.join(os.path.dirname(self.app), "Antigo", "config.json"); os.makedirs(os.path.dirname(velho))
+        wr(velho, json.dumps({"auto_on": False, "auto_on_delay": 3.0, "menu": False, "setup": "done"}))
+        self.assertEqual(b.find_config(), b.C.config_path())
+
+
+class ResetVenvSeguro(Base):
+    def _roda(self, pasta):
+        with mock.patch.dict(os.environ, {"HAYLOU_VENV": pasta, "HAYLOU_BOOT": "1"}), \
+             mock.patch.object(sys, "argv", ["haylou-windows.py", "--reset-venv"]):
+            self.boot.ensure_python()
+
+    def test_nao_apaga_pasta_que_nao_e_venv(self):
+        docs = os.path.join(self.tmp, "Documentos"); os.makedirs(docs); wr(os.path.join(docs, "tese.docx"), "x")
+        with self.assertRaises(SystemExit) as cm:
+            self._roda(docs)
+        self.assertIn("pyvenv.cfg", str(cm.exception.code))
+        self.assertTrue(os.path.exists(os.path.join(docs, "tese.docx")))
+
+    def test_apaga_venv_de_verdade(self):
+        v = os.path.join(self.tmp, "venv"); os.makedirs(v); wr(os.path.join(v, "pyvenv.cfg"), "home = x")
+        self._roda(v)
+        self.assertFalse(os.path.exists(v))
 
 
 class TestNadaNoRepositorio(unittest.TestCase):

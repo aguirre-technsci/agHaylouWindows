@@ -10,6 +10,7 @@ ATTR_GAME_MODE = 0x05          # ao definir (op 0x08)
 RUNINFO_GAME_MODE = 0x0800     # ao consultar (op 0x09)
 
 Frame = namedtuple("Frame", "type op seq payload")
+MAX_LENGTH = 512  # maior corpo aceito; um falso header com tamanho gigante travaria o parser esperando bytes
 
 
 # ---------------------------------------------------------------- protocolo
@@ -53,6 +54,9 @@ def parse_frames(buf: bytes):
         if len(buf) < 7:
             return frames, buf
         length = int.from_bytes(buf[5:7], "big")
+        if length > MAX_LENGTH:
+            buf = buf[1:]  # falso header
+            continue
         total = 7 + length + 3
         if len(buf) < total:
             return frames, buf

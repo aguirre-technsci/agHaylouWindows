@@ -4,6 +4,28 @@ Formato: Keep a Changelog, em pt-BR. Datas ISO. Decisões em ARCHITECTURE §10; 
 
 ## [Não lançado]
 
+### 2026-12-14 (projeto arquivado)
+**Documentado** (sem mudança de código; `VERSION` fica em 1.2.2, nada novo a instalar)
+- O lado esquerdo do fone do autor quebrou em 2026-12-14, 10:30, e não há como testar no aparelho: o projeto foi arquivado na 1.2.2. README e CLAUDE.md ganharam o aviso; STATE ganhou "Estado final" com o que foi provado e o que ficou aberto (P-13, P-15, P-18, P-19, P-33, P-37, P-42).
+- Corrige o commit de arquivamento anterior, que tinha sido feito sobre uma cópia antiga (sem `eqtest`, sem a atualização por versão e sem o workflow de Release). Esta entrada refaz o arquivamento sobre a 1.2.2.
+
+### 2026-12-12 (interface: três níveis, janela do Windows como pendência)
+**Documentado** (sem mudança de código; `VERSION` fica em 1.2.2, nada novo a instalar)
+- ARCHITECTURE D-25: console, menu ASCII e, no futuro, janela do Windows. O assistente continua perguntando só "Abrir o menu ao iniciar?" (chave `menu`); a janela não vira opção até existir, e quando existir a chave passa a ter três valores, lendo o `menu` antigo. STATE: A-11 (tecnologia, empacotamento, escopo) e passo 8. RULES §2: a interface gráfica sai do "não agora" genérico e passa a apontar para D-25 e A-11; o ícone de bandeja continua fora.
+
+### 2026-12-12 (menu: aviso de sem elo, 1.2.2)
+**Alterado** (pedido do autor; offline com dublês, não visto no console real)
+- O aviso do menu quando o fone não conecta (desligado, na case, desconectado do Windows) abria com "Não consegui ligar o modo jogo.", que sugeria problema no comando. Agora abre com "Não consegui conectar." e cada frase do motivo vai para a sua linha: "O fone está pareado, mas desconectado do Windows." / "Tire-o da case ou ligue-o e confira em Configurações > Bluetooth." / "Quando o fone estiver conectado, escolha Tentar novamente." O "Não consegui ligar o modo jogo." continua para quando o fone está conectado e só o comando falha. Só o menu mudou; o texto do erro da `Session` é o mesmo.
+- 1 teste novo, 1 ajustado; suíte: 124 (Linux). `VERSION` subiu para 1.2.2 (A-09).
+
+### 2026-12-12 (eqtest: curva de EQ experimental, 1.2.1)
+**Adicionado** (D-24; offline com dublês, nunca enviado ao fone, P-42)
+- Console: `eqtest <ganho> <freq> <q> ... [enviar]`, `eqtest teto <n>`, `eqtest reset`. Simula por padrão (mostra os bytes e o frame); só envia com `enviar` e confirmação `[s/N]`; teto de ganho 3 na sessão, até 12; ganho só de 0 para cima; até 10 bandas. Sem mudança no menu.
+- `haylou_protocol.py`: `OP_EQ_CURVE`, `EQ_MAX_BANDS`, `EQ_GAIN_CAP` e `eq_curve_payload` (função pura). `haylou_commands.py`: `cmd_eqtest`, `parse_eq_bands`. `haylou-windows.py`: `confirmar` e o despacho. Sem módulo novo, sem chave nova no `config.json`.
+- 11 testes novos; suíte: 123 (Linux). Mutação: sem a confirmação, com teto inicial 12 ou aceitando negativo, os testes falham. `VERSION` subiu de 1.2.0 para 1.2.1 (A-09: a atualização por versão só pergunta "atualizar" se o número subir; decisão do autor: subir o patch a cada mudança a instalar).
+**Documentado**
+- SCIENCE §8: o app não converte o ganho; dicas `Gain[dB]`, `Freq[Hz]`, `Q * 100`; campos só de dígitos; barra normal de 24 passos (±12); botão "Set" envia só o `0xD1`; três hipóteses de escala. SCIENCE §1: o zip do app usa LZMA e o `unzip` falha sem avisar. SCIENCE-AUDIT: P-38 atualizada e P-42. STATE: A-10 fechada.
+
 ### 2026-12-12 (app Android x Windows: o que falta)
 **Documentado** (sem mudança de código; leitura do smali v1.5.8, nada enviado ao fone)
 - SCIENCE §8: valores do EQ por atributo e por configuração, formato da curva `0xD1`, ids das configurações estendidas, máscaras de leitura que o Windows não usa. SCIENCE-AUDIT: P-38 a P-41. STATE: A-10 e passo 7.

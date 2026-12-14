@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-VERSION = "1.2.0"  # aparece no título do menu: serve para saber qual cópia está rodando
+VERSION = "1.2.2"  # aparece no título do menu: serve para saber qual cópia está rodando
 APP_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "haylou-windows")
 _LOCK_HANDLE = None
 

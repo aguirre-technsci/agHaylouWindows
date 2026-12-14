@@ -1018,8 +1018,20 @@ class PortadosDeB(Base):
         with mock.patch.object(m, "refresh", nao_le):
             asyncio.run(m.loading(m.startup(True, 0)))
         self.assertEqual(chamadas, [])                                  # só um tempo de espera, não dois
-        self.assertIn("Não consegui ligar o modo jogo", m.message)
+        self.assertIn("Não consegui conectar", m.message)               # sem elo: o problema é a conexão
+        self.assertNotIn("ligar o modo jogo", m.message)
         self.assertIn("desconectado do Windows", m.message)
+
+    def test_aviso_de_sem_elo_tem_uma_frase_por_linha(self):
+        ma, m = self._desconectado()
+        m.problem = ("O fone está pareado, mas desconectado do Windows. Tire-o da case ou ligue-o "
+                     "e confira em Configurações > Bluetooth.")
+        m.sess.unplugged = True                                         # pareado, mas desconectado
+        self.assertEqual(m.no_link_message(ma.NO_LINK_HEAD).splitlines(), [
+            "Não consegui conectar.",
+            "O fone está pareado, mas desconectado do Windows.",
+            "Tire-o da case ou ligue-o e confira em Configurações > Bluetooth.",
+            "Quando o fone estiver conectado, escolha Tentar novamente."])
 
     def test_trace_so_grava_em_arquivo_e_registra_etapas_e_erros(self):
         ma, m = self._desconectado()
@@ -1239,6 +1251,116 @@ class PortadosDeB(Base):
     def test_requirements_fixa_todas_as_versoes(self):
         linhas = [l for l in rd(os.path.join(ROOT, "requirements.txt"), "r").splitlines() if l.strip()]
         self.assertTrue(linhas and all(re.fullmatch(r"winrt-[\w.]+==\d+\.\d+\.\d+", l.strip()) for l in linhas), linhas)
+
+
+class EqTestExperimental(Base):
+    """eqtest (op 0xD1, P-38): só bytes e regras de segurança; nada disto prova o que o fone faz."""
+
+    def setUp(self):
+        super().setUp()
+        import types
+        self.P, self.cmds = sys.modules["haylou_protocol"], sys.modules["haylou_commands"]
+        self.enviados = []
+
+        class Sess:
+            async def request(s, op, payload, timeout=3.0):
+                self.enviados.append((op, payload))
+                return types.SimpleNamespace(seq=0, payload=b"")
+        self.sess = Sess()
+
+    def roda(self, args, confirm=None):
+        buf = io.StringIO()
+        with contextlib_redirect(buf):
+            asyncio.run(self.cmds.cmd_eqtest(self.sess, args, confirm=confirm))
+        return buf.getvalue()
+
+    def test_bytes_da_banda_batem_com_o_app(self):
+        # ganho 3, 1000 Hz (03 E8), Q 1,00 -> 100 (00 64): 6 bytes por banda, sem contagem na frente
+        self.assertEqual(self.P.eq_curve_payload([(3, 1000, 100)]), bytes.fromhex("0003 03E8 0064"))
+        self.assertEqual(len(self.P.eq_curve_payload([(1, 31, 100), (2, 62, 70)])), 12)
+        self.assertEqual(self.P.build_frame(self.P.OP_EQ_CURVE, self.P.eq_curve_payload([(3, 1000, 100)]), 0),
+                         bytes.fromhex("AABBCC C0 D1 0007 00 0003 03E8 0064 DDEEFF"))
+
+    def test_negativo_e_recusado_no_protocolo(self):
+        with self.assertRaises(OverflowError):
+            self.P.eq_curve_payload([(-1, 1000, 100)])
+
+    def test_padrao_e_simulacao_e_nada_sai(self):
+        out = self.roda(["3", "1000", "1"])
+        self.assertIn("Simulação", out)
+        self.assertIn("00 03 03 E8 00 64", out)
+        self.assertEqual(self.enviados, [])
+
+    def test_teto_comeca_em_3_e_so_sobe_por_comando(self):
+        self.assertIn("fora de 0 a 3", self.roda(["4", "1000", "1"]))
+        self.assertNotIn("fora de", self.roda(["3", "1000", "1"]))
+        self.assertIn("Teto de ganho desta sessão: 6", self.roda(["teto", "6"]))
+        self.assertNotIn("fora de", self.roda(["6", "1000", "1"]))
+        self.assertIn("Uso: eqtest teto", self.roda(["teto", "13"]))      # acima do limite do app
+        self.assertIn("Uso: eqtest teto", self.roda(["teto", "-1"]))
+        self.assertEqual(self.cmds.EQ_TESTE["teto"], 6)                   # a recusa não alterou o teto
+
+    def test_entradas_invalidas_nao_geram_bytes(self):
+        for args, trecho in ((["-1", "1000", "1"], "fora de 0"), (["1", "10", "1"], "freq"),
+                             (["1", "30000", "1"], "freq"), (["1", "1000", "20"], "q "),
+                             (["1", "1000", "0"], "q "), (["1", "1000"], "3 valores"),
+                             (["a", "1000", "1"], "números"), (["1,5", "1000", "1"], "inteiros")):
+            out = self.roda(args)
+            self.assertIn(trecho, out, args)
+            self.assertNotIn("banda 1:", out, args)                           # recusou antes de montar bytes
+        self.assertEqual(self.enviados, [])
+        bandas = [("1", "1000", "1")] * 11
+        self.assertIn("No máximo 10", self.roda([x for b in bandas for x in b]))
+
+    def test_q_com_virgula_vira_q_vezes_100(self):
+        bands, erro = self.cmds.parse_eq_bands(["2", "500", "0,7"], 3)
+        self.assertIsNone(erro)
+        self.assertEqual(bands, [(2, 500, 70)])
+
+    def test_enviar_sem_confirmacao_nao_envia(self):
+        self.assertIn("Cancelado", self.roda(["3", "1000", "1", "enviar"]))           # sem confirm
+        async def nao(_): return False
+        self.assertIn("Cancelado", self.roda(["3", "1000", "1", "enviar"], confirm=nao))
+        self.assertEqual(self.enviados, [])
+
+    def test_enviar_confirmado_envia_uma_vez_o_op_d1(self):
+        perguntas = []
+        async def sim(q): perguntas.append(q); return True
+        out = self.roda(["3", "1000", "1", "enviar"], confirm=sim)
+        self.assertEqual(self.enviados, [(0xD1, bytes.fromhex("0003 03E8 0064"))])
+        self.assertEqual(len(perguntas), 1)
+        self.assertIn("não prova", out)                                               # não afirma sucesso do som
+
+    def test_reset_manda_o_preset_padrao_e_nao_a_curva(self):
+        chamadas = []
+        async def falso(sess, name, args): chamadas.append((name, args))
+        with mock.patch.object(self.cmds, "cmd_attr", falso):
+            self.roda(["reset"])
+        self.assertEqual(chamadas, [("eq", ["padrao"])])
+        self.assertEqual(self.enviados, [])
+
+    def test_console_liga_o_comando_e_a_confirmacao(self):
+        perguntas = []
+        async def sim(q): perguntas.append(q); return True
+        buf = io.StringIO()
+        with mock.patch.object(self.entry, "confirmar", sim), contextlib_redirect(buf):
+            asyncio.run(self.entry.handle(self.sess, "eqtest 3 1000 1 enviar"))
+        self.assertEqual(len(self.enviados), 1)
+        self.assertEqual(len(perguntas), 1)
+        with contextlib_redirect(buf):
+            asyncio.run(self.entry.handle(self.sess, "eqtest 3 1000 1"))              # sem 'enviar'
+        self.assertEqual(len(self.enviados), 1)
+
+    def test_confirmar_sem_console_conta_como_nao(self):
+        async def eof(*a): raise EOFError
+        with mock.patch.object(self.entry, "run_daemon", eof), contextlib_redirect(io.StringIO()):
+            self.assertFalse(asyncio.run(self.entry.confirmar("Enviar?")))
+        async def resp(*a): return " SIM "
+        with mock.patch.object(self.entry, "run_daemon", resp):
+            self.assertTrue(asyncio.run(self.entry.confirmar("Enviar?")))
+        async def talvez(*a): return "talvez"
+        with mock.patch.object(self.entry, "run_daemon", talvez):
+            self.assertFalse(asyncio.run(self.entry.confirmar("Enviar?")))
 
 
 class TestNadaNoRepositorio(unittest.TestCase):

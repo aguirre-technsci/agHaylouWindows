@@ -1,5 +1,7 @@
 # agHaylouWindows
 
+> **PROJETO ARQUIVADO (14/12/2026).** O lado esquerdo do fone do autor quebrou (14/12/2026, 10:30), então não há mais como testar no aparelho e o código não será mais atualizado. Fica aqui como referência, na versão 1.2.2: o protocolo levantado está em [docs/SCIENCE.md](docs/SCIENCE.md) e o que foi provado ou não, em [docs/STATE.md](docs/STATE.md) (seção "Estado final"). Se for retomar, leia essa seção antes de rodar.
+
 Controle do **Haylou Flowbuds N55** pelo PC com Windows 11, sem o app Android. O foco é o **modo jogo** (baixa latência), que não persiste ao guardar o fone na case, então o programa também pode religá-lo sozinho a cada conexão.
 
 > **Estado:** só o modo jogo (ligar, desligar e consultar) foi confirmado no fone. As demais opções vêm da leitura do app Haylou Sound e estão marcadas como não testadas. Estado, decisões e pendências em [docs/STATE.md](docs/STATE.md); protocolo em [docs/SCIENCE.md](docs/SCIENCE.md).
@@ -32,7 +34,7 @@ Um arquivo só, sem precisar de Python. Na primeira abertura ele roda um assiste
 
 O build termina instalando o exe novo (`HaylouN55.exe --reinstall`, pergunta antes): guarda o `config.json` (se não estiver no lugar, procura nas subpastas de `%LOCALAPPDATA%`), apaga a pasta instalada, copia o exe, devolve o `config.json` e refaz o atalho da Área de Trabalho. A subpasta `build` é mantida.
 
-**Download.** Quando houver Release publicada, o `HaylouN55.exe` e o "Source code (zip)" ficam na aba Releases. As Releases nascem como rascunho, criadas por uma tag `v*` (igual à versão do programa, hoje 1.2.0), e o autor publica depois de conferir (BUILD §4). O exe não é assinado: o antivírus pode avisar (A-03).
+**Download.** Quando houver Release publicada, o `HaylouN55.exe` e o "Source code (zip)" ficam na aba Releases. As Releases nascem como rascunho, criadas por uma tag `v*` (igual à versão do programa, hoje 1.2.2), e o autor publica depois de conferir (BUILD §4). O exe não é assinado: o antivírus pode avisar (A-03).
 
 ## Configuração
 

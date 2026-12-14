@@ -38,6 +38,8 @@ HaylouN55.exe --reinstall --clean         # reinstalação limpa: apaga a pasta 
 
 Auto-ligar do console: `config auto on`, `config delay <seg>`. Menu: `config menu on|off`. Flags de uma execução: `--auto`, `--no-auto`, `--menu`, `--no-menu`.
 
+Curva de EQ (EXPERIMENTAL, só no console; D-24, P-38): `eqtest 3 1000 1` mostra os bytes e **não envia**; `eqtest 3 1000 1 enviar` pede confirmação `[s/N]` e envia; `eqtest teto <n>` sobe o teto de ganho da sessão (começa em 3, máximo 12); `eqtest reset` volta ao preset `padrao`. Antes de enviar: fone fora da orelha e volume baixo. A escala do ganho não foi medida.
+
 ## 4. Gerar o `.exe`
 
 ```powershell
@@ -59,8 +61,8 @@ Auto-ligar do console: `config auto on`, `config delay <seg>`. Menu: `config men
 
 ### Release (D-19; nunca executada, P-33)
 
-1. Conferir `VERSION` em `src/haylou_config.py` (hoje 1.2.0), registrar no CHANGELOG e fazer o commit.
-2. `git tag v1.2.0` e `git push origin v1.2.0` (a tag tem de ser `v` + `VERSION`, senão o workflow falha).
+1. Conferir `VERSION` em `src/haylou_config.py` (hoje 1.2.2), registrar no CHANGELOG e fazer o commit.
+2. `git tag v1.2.2` e `git push origin v1.2.2` (a tag tem de ser `v` + `VERSION`, senão o workflow falha).
 3. O workflow roda os testes, gera o exe com `noinstall` e cria a Release **em rascunho** com `HaylouN55.exe` anexado. O GitHub junta o "Source code (zip)", que é o download do código-fonte.
 4. Em Releases, abrir o rascunho, revisar as notas geradas e publicar. Nada é publicado sozinho.
 
@@ -99,4 +101,4 @@ Nada do fone, do `wscript` com UTF-16, do Agendador, do atalho, da desinstalaç�
 | Menu lento ou "Sem elo" sem explicação | não se sabe em que etapa demorou | abrir `%LOCALAPPDATA%\haylou-windows\app.log` (etapas com segundos, motivo do erro); o `watch` grava em `watch.log` |
 | Menu "FONE DESCONECTADO" | o Windows vê o fone pareado, mas fora da conexão (na case, desligado ou longe) | tirar da case ou ligar o fone e escolher "Tentar novamente" (`R`) |
 | Menu "Tempo esgotado: o fone não respondeu" | fone desligado, fora do alcance ou preso ao celular | conferir o pareamento e fechar o app do celular |
-| Workflow falha em "A tag tem de ser igual a VERSION" | tag `v1.2.1` com `VERSION = "1.2.0"` (ou o contrário) | ajustar um dos dois e criar a tag de novo |
+| Workflow falha em "A tag tem de ser igual a VERSION" | tag `v1.2.3` com `VERSION = "1.2.2"` (ou o contrário) | ajustar um dos dois e criar a tag de novo |

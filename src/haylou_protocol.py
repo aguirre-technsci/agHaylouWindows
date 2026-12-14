@@ -143,3 +143,19 @@ def set_attr_payload(set_id: int, value: int) -> bytes:
 
 def config_payload(cfg_id: int, data: bytes) -> bytes:
     return bytes([len(data) + 2]) + cfg_id.to_bytes(2, "big") + data
+
+
+# ---------------------------------------------------------------- curva de EQ (EXPERIMENTAL)
+# Op 0xD1 da tela de teste escondida do app (SCIENCE §8). Corpo = N bandas de 6 bytes:
+# ganho, freq, Q, cada um em 2 bytes big-endian, sem contagem na frente. A escala do ganho
+# não foi medida (P-38): o app só diz "Gain[dB]", "Freq[Hz]" e "Q * 100", e não converte nada.
+OP_EQ_CURVE = 0xD1
+EQ_MAX_BANDS = 10   # limite meu (a curva padrão do S35 tem 10); quantas o N55 aceita não foi medido
+EQ_GAIN_CAP = 12    # teto absoluto do ganho no eqtest: o fim de escala da barra do app (24 passos, ±12)
+
+
+def eq_curve_payload(bands) -> bytes:
+    """bands: [(ganho, freq, q_x100)], inteiros de 0 a 65535. Negativo levanta OverflowError de
+    propósito: a tela de teste do app só aceita dígitos, e um negativo em complemento de dois
+    pode ser lido pelo fone como ganho enorme (não verificado)."""
+    return b"".join(int(v).to_bytes(2, "big") for band in bands for v in band)

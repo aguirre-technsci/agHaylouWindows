@@ -18,6 +18,7 @@ FRESH_SECONDS = 30.0  # valores lidos no carregamento valem por este tempo ao en
 SPINNER = "|/-\\"      # indicador do carregamento (só ASCII)
 AUTO_TIMEOUT = 40.0  # ligar o modo jogo sozinho (até 3 tentativas) no carregamento
 OFFER_HINT = "Quando o fone estiver conectado, escolha Tentar novamente."
+NO_LINK_HEAD = "Não consegui conectar."   # título do aviso de sem elo (o fone, não o modo jogo, é o problema)
 OFFER = ["Tentar novamente", "Seguir sem o fone"]   # escolhas quando o fone está pareado mas desconectado
 OP_TIMEOUT = 20.0    # segundos esperando o fone numa operação do menu (fone mudo não trava o menu)
 
@@ -587,7 +588,8 @@ class Menu:
     def no_link_message(self, before: str = "") -> str:
         """Texto de quando o fone não respondeu: o motivo que o programa viu e o que fazer. Curto, para
         caber na caixa de fala de um console baixo."""
-        parts = [self.problem or "Sem elo com o fone.",
+        problem = (self.problem or "Sem elo com o fone.").replace(". ", ".\n")  # uma frase por linha
+        parts = [problem,
                  OFFER_HINT if getattr(self.sess, "unplugged", False) else
                  "Conecte o fone ao Windows (fechado no app do celular) e entre numa categoria para tentar de novo."]
         return "\n".join(([before] if before else []) + parts)
@@ -611,13 +613,13 @@ class Menu:
             if not ok and self.sess.sock is None:
                 # sem elo: ler as opções esperaria tudo de novo (os tempos se somariam); vai direto ao aviso
                 self.problem = clean_problem(printed)
-                self.message = self.no_link_message(auto_msg)
+                self.message = self.no_link_message(NO_LINK_HEAD)
                 return
         self.step_text = "Procurando o fone pareado..."
         await self.refresh(self.all_keys())
         self.loaded_at = time.monotonic()
         if self.link != "OK":
-            self.message = self.no_link_message(auto_msg)
+            self.message = self.no_link_message(NO_LINK_HEAD)
         elif self.values.get("gamemode", "--") == "--":
             self.message = "O fone conectou, mas não respondeu à consulta. Entre numa categoria para tentar de novo."
         else:

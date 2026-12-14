@@ -4,9 +4,10 @@ import asyncio
 
 from haylou_config import config_path, load_config, log, save_config
 from haylou_protocol import (ATTRS, CFG_ANC_LEVEL, CFG_FIND, CFG_GESTURE, CFG_NAME, CFG_SLEEP,
-                             GESTURES, ANC_LEVELS, ONOFF, OP_CONFIG_SET, OP_GET_DEVICE_INFO,
-                             OP_GET_RUN_INFO, OP_SET_DEVICE_INFO, SIDES, TAPS, config_payload,
-                             decode_game_mode, game_mode_payload, hexs, name_of, set_attr_payload,
+                             EQ_GAIN_CAP, EQ_MAX_BANDS, GESTURES, ANC_LEVELS, ONOFF, OP_CONFIG_SET,
+                             OP_EQ_CURVE, OP_GET_DEVICE_INFO, OP_GET_RUN_INFO, OP_SET_DEVICE_INFO,
+                             SIDES, TAPS, build_frame, config_payload, decode_game_mode,
+                             eq_curve_payload, game_mode_payload, hexs, name_of, set_attr_payload,
                              status_payload)
 from haylou_session import NotConnected, Session, read_attr, read_config, read_values, send_set
 
@@ -119,6 +120,85 @@ async def cmd_sleep(sess, args):
             return
     data = await read_config(sess, CFG_SLEEP)
     print("Modo sono:", "sem resposta" if not data else name_of(ONOFF, data[-1]))
+
+
+# ---------------------------------------------------------------- eqtest (EXPERIMENTAL, P-38)
+EQ_TESTE = {"teto": 3}   # teto de ganho desta sessão; sobe só por 'eqtest teto <n>' (até EQ_GAIN_CAP)
+EQ_USO = f"""Uso (EXPERIMENTAL; a escala do ganho não foi medida, P-38):
+  eqtest <ganho> <freq> <q> [<ganho> <freq> <q> ...]    só mostra os bytes (simulação)
+  eqtest <ganho> <freq> <q> ... enviar                  envia ao fone, depois de pedir confirmação
+  eqtest teto <n>      teto de ganho desta sessão (0 a {EQ_GAIN_CAP}; começa em {EQ_TESTE['teto']})
+  eqtest reset         volta ao preset 'padrao' (comando 'eq padrao')
+  ganho: inteiro de 0 ao teto (sem negativo) | freq: 20 a 20000 Hz | q: 0,1 a 10 (ex.: 1 ou 0,7)
+  Até {EQ_MAX_BANDS} bandas. Tire o fone da orelha e deixe o volume baixo antes de enviar."""
+
+
+def _num(txt: str):
+    try:
+        return float(txt.replace(",", "."))
+    except ValueError:
+        return None
+
+
+def parse_eq_bands(args, teto: int):
+    """['3','1000','1', ...] -> ([(ganho, freq, q_x100)], None) ou (None, mensagem de erro)."""
+    if not args or len(args) % 3:
+        return None, "Cada banda precisa de 3 valores: ganho, freq e q."
+    if len(args) // 3 > EQ_MAX_BANDS:
+        return None, f"No máximo {EQ_MAX_BANDS} bandas."
+    bands = []
+    for i in range(0, len(args), 3):
+        n = i // 3 + 1
+        gain, freq, q = (_num(a) for a in args[i:i + 3])
+        if None in (gain, freq, q):
+            return None, f"Banda {n}: use só números."
+        if gain != int(gain) or freq != int(freq):
+            return None, f"Banda {n}: ganho e freq são inteiros."
+        if not 0 <= gain <= teto:
+            return None, (f"Banda {n}: ganho {int(gain)} fora de 0 a {teto}."
+                          + (f" Para subir o teto: eqtest teto <n> (máximo {EQ_GAIN_CAP})." if teto < EQ_GAIN_CAP else ""))
+        if not 20 <= freq <= 20000:
+            return None, f"Banda {n}: freq {int(freq)} fora de 20 a 20000 Hz."
+        if not 0.1 <= q <= 10:
+            return None, f"Banda {n}: q {q:g} fora de 0,1 a 10."
+        bands.append((int(gain), int(freq), int(round(q * 100))))
+    return bands, None
+
+
+async def cmd_eqtest(sess, args, confirm=None):
+    """Curva de EQ pelo op 0xD1. Simula por padrão; só envia com 'enviar' E confirmação."""
+    if args[:1] == ["teto"]:
+        v = _num(args[1]) if len(args) == 2 else None
+        if v is None or v != int(v) or not 0 <= v <= EQ_GAIN_CAP:
+            print(f"Uso: eqtest teto <inteiro de 0 a {EQ_GAIN_CAP}>")
+            return
+        EQ_TESTE["teto"] = int(v)
+        print(f"Teto de ganho desta sessão: {int(v)}.")
+        return
+    if args[:1] == ["reset"]:
+        await cmd_attr(sess, "eq", ["padrao"])
+        return
+    send = args[-1:] == ["enviar"]
+    bands, erro = parse_eq_bands(args[:-1] if send else args, EQ_TESTE["teto"])
+    if erro:
+        print(erro if args else EQ_USO)
+        if args:
+            print("Digite 'eqtest' sem nada para ver o uso.")
+        return
+    payload = eq_curve_payload(bands)
+    for n, (g, f, q) in enumerate(bands, 1):
+        print(f"  banda {n}: ganho {g}, {f} Hz, q {q / 100:.2f}  ->  {hexs(payload[(n - 1) * 6:n * 6])}")
+    print("  frame (o SN real muda a cada envio):", hexs(build_frame(OP_EQ_CURVE, payload, 0)))
+    if not send:
+        print("Simulação: nada foi enviado. Para enviar, repita o comando com 'enviar' no fim.")
+        return
+    print("ATENÇÃO: a escala do ganho não foi medida. Fone fora da orelha e volume baixo.")
+    if confirm is None or not await confirm("Enviar esta curva ao fone?"):
+        print("Cancelado: nada foi enviado.")
+        return
+    if await send_set(sess, OP_EQ_CURVE, payload):
+        print("O fone aceitou o comando, mas isso não prova que o som mudou: ouça ou meça.")
+        print("Para voltar ao normal: eqtest reset")
 
 
 # ---------------------------------------------------------------- comandos

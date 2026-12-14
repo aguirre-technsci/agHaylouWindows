@@ -41,6 +41,8 @@ Comandos no console (só o modo jogo foi testado no fone):
     anc [normal|anc|transparencia|vento|auto]     sem valor, só consulta
     nivel [alto|medio|baixo|baixo3|baixo4]        nível do ANC
     eq [padrao|voz|rock|classico|pop|grave|supergrave|suave|externo|custom]
+    eqtest <ganho> <freq> <q> ... [enviar]        EXPERIMENTAL (P-38): curva de EQ; simula, só envia com
+                                                  'enviar' + confirmação; 'eqtest' sozinho mostra o uso
     desligar [30min|1h|3h|5h|nunca]               desligamento automático
     autoplay|sensor|antivento|antivazamento|espacial [on|off]
     ldac|dual|multiponto [on|off]                 podem reiniciar o fone
@@ -146,6 +148,7 @@ HELP = """
   eq [padrao|voz|rock|classico|pop|grave|supergrave|suave|externo|custom]
   antivento | antivazamento | espacial  [on|off]
   cena [musica|esporte|filme]
+  eqtest <ganho> <freq> <q> ... [enviar]   EXPERIMENTAL: curva de EQ (simula; 'eqtest' mostra o uso)
   ldac [on|off]        (pode reiniciar o fone)
  TOQUES
   gesto [duplo|triplo|longo <esq> <dir>]
@@ -167,6 +170,16 @@ HELP = """
   help                 exit
 
  Sem valor, o comando só consulta. Só o modo jogo foi testado no fone."""
+
+
+async def confirmar(pergunta: str) -> bool:
+    """Pergunta [s/N]. Sem console (EOF) ou Ctrl+C conta como não: nunca envia sem resposta."""
+    try:
+        resp = await run_daemon(input, f"{pergunta} [s/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return resp.strip().lower() in ("s", "sim")
 
 
 async def handle(sess: Session, line: str) -> bool:
@@ -206,6 +219,8 @@ async def handle(sess: Session, line: str) -> bool:
         await cmd_name(sess, " ".join(parts[1:]))  # preserva maiúsculas
     elif cmd == "sono":
         await cmd_sleep(sess, rest)
+    elif cmd == "eqtest":
+        await commands.cmd_eqtest(sess, rest, confirm=confirmar)
     elif cmd == "config":
         cmd_config(rest)
     elif cmd == "install-task":

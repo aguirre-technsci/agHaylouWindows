@@ -1,5 +1,7 @@
 # agHaylouWindows
 
+**Projeto arquivado em 2026-12-14** (o fone do autor quebrou; sem aparelho para testar). Versão final: 1.2.2. Não mude código nem docs sem o autor pedir; para retomar, comece por "Estado final" em docs/STATE.md.
+
 Controla o Haylou Flowbuds N55 (modelo interno T021) pelo PC com Windows 11, sem o app Android. Foco: ligar o modo jogo (baixa latência), que não persiste ao guardar o fone na case. Uso pessoal, Bluetooth clássico (RFCOMM), sem rede.
 
 ## Leia nesta ordem antes de agir

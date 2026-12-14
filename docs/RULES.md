@@ -21,7 +21,8 @@ Antes de escrever código, percorra nesta ordem e pare no primeiro "sim":
 - Redistribuir o app Haylou Sound (zip, APK, smali): fora do repositório (`.gitignore`).
 - Suporte a outros modelos de fone (outros chips e SDKs, ver SCIENCE §1).
 - Telemetria, conexão com a internet em tempo de execução, atualização automática. (`pip` no bootstrap e no build é a única rede, e só quando o usuário aceita.)
-- Interface gráfica e ícone de bandeja: não agora; entra só com decisão registrada (ARCHITECTURE §10).
+- Ícone de bandeja: não agora.
+- Interface gráfica (janela do Windows): o autor quer no futuro, mas não é construída nem oferecida no assistente (D-25). Só começa com a A-11 decidida.
 
 Para tirar um item desta lista: registrar a decisão em ARCHITECTURE §10 e no CHANGELOG.
 
